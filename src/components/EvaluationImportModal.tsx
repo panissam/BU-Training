@@ -10,9 +10,9 @@ import {
   Upload,
   X
 } from 'lucide-react';
-import { deleteField, doc, writeBatch } from 'firebase/firestore';
+import { doc, writeBatch } from 'firebase/firestore';
 import { db, cleanForFirestore, handleFirestoreError, OperationType } from '../firebase';
-import { Course, EvaluationConfig, Feedback, Personnel, Registration } from '../types';
+import { Course, EvaluationConfig, EvaluationResponse, Feedback, Personnel, Registration } from '../types';
 import {
   autoDetectColumnMapping,
   buildSafeRegistrationId,
@@ -23,6 +23,7 @@ import {
   parseScore1to5,
   validateEvaluationRows
 } from '../utils/evaluationImport';
+import { isImportedDummyParticipant } from '../utils/participantFilter';
 
 export interface EvaluationImportResult {
   courseId: string;
@@ -42,6 +43,7 @@ interface EvaluationImportModalProps {
   course: Course;
   evaluationConfig: EvaluationConfig;
   registrations: Registration[];
+  evaluationResponses: EvaluationResponse[];
   personnel: Personnel[];
   onImportComplete: (result: EvaluationImportResult) => void;
 }
@@ -52,6 +54,7 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
   course,
   evaluationConfig,
   registrations,
+  evaluationResponses,
   personnel,
   onImportComplete
 }) => {
@@ -88,9 +91,12 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
 
   const existingImportedCount = useMemo(
     () =>
-      registrations.filter(
-        r => r.courseId === course.id && (r.source === 'imported' || r.feedback?.source === 'imported')
-      ).length,
+      evaluationResponses.filter(ev => ev.courseId === course.id).length,
+    [evaluationResponses, course.id]
+  );
+
+  const genuineCourseRegistrations = useMemo(
+    () => registrations.filter(r => r.courseId === course.id && !isImportedDummyParticipant(r)),
     [registrations, course.id]
   );
 
@@ -100,11 +106,11 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
       parsedSheet.rows,
       mapping,
       course.id,
-      registrations,
+      genuineCourseRegistrations,
       personnel,
       part3Questions
     );
-  }, [parsedSheet, mapping, course.id, registrations, personnel, part3Questions]);
+  }, [parsedSheet, mapping, course.id, genuineCourseRegistrations, personnel, part3Questions]);
 
   const rowsToWrite = useMemo(() => {
     if (!validation) return [];
@@ -215,8 +221,8 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
     }
 
     const courseRegsByEmail = new Map<string, Registration>();
-    for (const r of registrations) {
-      if (r.courseId === course.id && r.email) {
+    for (const r of genuineCourseRegistrations) {
+      if (r.email) {
         courseRegsByEmail.set(r.email.toLowerCase().trim(), r);
       }
     }
@@ -224,39 +230,19 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
     try {
       type BatchOp =
         | { kind: 'set'; id: string; data: Record<string, unknown> }
-        | { kind: 'update'; id: string; data: Record<string, unknown> }
         | { kind: 'delete'; id: string };
 
       const ops: BatchOp[] = [];
       let replacedRemovedCount = 0;
-      let updatedExistingCount = 0;
+      let matchedRegPreviewCount = 0;
       let newlyCreatedCount = 0;
 
-      const incomingMatchedRegIds = new Set(
-        rowsToWrite.map(r => r.existingRegistrationId).filter((id): id is string => Boolean(id))
-      );
-
-      // In "replace" mode, clean up previously imported records for this course first
+      // In "replace" mode, delete ONLY isolated imported evaluation_responses for this course (never touch registrations!)
       if (importMode === 'replace') {
-        const previouslyImported = registrations.filter(
-          r =>
-            r.courseId === course.id &&
-            (r.source === 'imported' || r.feedback?.source === 'imported')
-        );
-
-        for (const prevReg of previouslyImported) {
-          if (prevReg.source === 'imported') {
-            ops.push({ kind: 'delete', id: prevReg.id });
-            replacedRemovedCount++;
-          } else if (!incomingMatchedRegIds.has(prevReg.id)) {
-            // Preserve organic attendance registration; remove only its previously imported feedback
-            ops.push({
-              kind: 'update',
-              id: prevReg.id,
-              data: { feedback: deleteField() }
-            });
-            replacedRemovedCount++;
-          }
+        const previouslyImported = evaluationResponses.filter(ev => ev.courseId === course.id);
+        for (const prevEval of previouslyImported) {
+          ops.push({ kind: 'delete', id: prevEval.id });
+          replacedRemovedCount++;
         }
       }
 
@@ -277,89 +263,74 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
         };
 
         const existingReg = row.matchedEmail ? courseRegsByEmail.get(row.matchedEmail) : undefined;
-        // Only update the existing registration doc if it wasn't just scheduled for deletion (i.e. organic reg)
-        const canUpdateExisting =
-          existingReg &&
-          !(importMode === 'replace' && existingReg.source === 'imported') &&
-          !usedDocIdsInBatch.has(existingReg.id);
-
-        if (canUpdateExisting && existingReg) {
-          usedDocIdsInBatch.add(existingReg.id);
-          ops.push({
-            kind: 'update',
-            id: existingReg.id,
-            data: cleanForFirestore({
-              checkedIn: true,
-              checkedInAt:
-                typeof existingReg.checkedInAt === 'string' && existingReg.checkedInAt.length <= 40
-                  ? existingReg.checkedInAt
-                  : nowIso,
-              feedback: feedbackPayload
-            }) as Record<string, unknown>
-          });
-          updatedExistingCount++;
-          continue;
+        if (existingReg) {
+          matchedRegPreviewCount++;
         }
-
         const matchedPerson = row.matchedEmail ? personnelByEmail.get(row.matchedEmail) : undefined;
-        const safeEmail =
-          row.matchedEmail ||
-          `imported.${course.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 14) || 'course'}.${batchTag}.${row.rowIndex}@bu.ac.th`.toLowerCase();
 
         const baseSuffix = row.matchedEmail
           ? `${row.matchedEmail.replace(/\./g, '_')}${row.inFileDuplicate ? `_dup${row.rowIndex}_${batchTag}` : ''}`
-          : `imp_${batchTag}_${row.rowIndex}`;
+          : `eval_${batchTag}_${row.rowIndex}`;
 
-        let regId = buildSafeRegistrationId(course.id, baseSuffix);
-        if (usedDocIdsInBatch.has(regId)) {
-          regId = buildSafeRegistrationId(course.id, `${baseSuffix}_${row.rowIndex}_${batchTag}`);
+        let evalId = buildSafeRegistrationId(course.id, baseSuffix);
+        if (usedDocIdsInBatch.has(evalId)) {
+          evalId = buildSafeRegistrationId(course.id, `${baseSuffix}_${row.rowIndex}_${batchTag}`);
         }
-        usedDocIdsInBatch.add(regId);
+        usedDocIdsInBatch.add(evalId);
 
-        const safePersonnelId = (matchedPerson?.id || `IMP-${row.rowIndex}`).slice(0, 50) || `IMP-${row.rowIndex}`;
-        const safeName = row.name.slice(0, 200) || `ผู้ประเมินนำเข้า #${row.rowIndex}`;
-        const safeDept = row.department.slice(0, 200) || 'ไม่ระบุสังกัด (นำเข้า)';
+        const resolvedPersonnelId = matchedPerson?.id || existingReg?.personnelId || '';
+        const resolvedName =
+          (row.name && !row.name.startsWith('ผู้ประเมินนำเข้า') ? row.name : '') ||
+          matchedPerson?.name ||
+          existingReg?.name ||
+          `ผู้ตอบแบบประเมิน #${row.rowIndex}`;
+        const resolvedDept =
+          row.department ||
+          matchedPerson?.department ||
+          existingReg?.department ||
+          'ไม่ระบุสังกัด (นำเข้า)';
 
-        const newRegistration: Registration = {
-          id: regId,
+        const evaluationDoc: EvaluationResponse = {
+          id: evalId,
           courseId: course.id,
-          email: safeEmail,
-          personnelId: safePersonnelId,
-          name: safeName,
-          department: safeDept,
-          ...(matchedPerson?.position ? { position: matchedPerson.position.slice(0, 500) } : {}),
-          registeredAt: nowIso,
-          checkedIn: true,
-          checkedInAt: nowIso,
+          ...(row.matchedEmail ? { respondentEmail: row.matchedEmail } : {}),
+          respondentName: resolvedName.slice(0, 200),
+          ...(resolvedPersonnelId ? { personnelId: resolvedPersonnelId.slice(0, 80) } : {}),
+          department: resolvedDept.slice(0, 300),
+          satisfaction: row.satisfaction,
+          ...(row.recommendation !== undefined ? { recommendation: row.recommendation } : {}),
+          ...(row.part2Before !== undefined ? { part2Before: row.part2Before } : {}),
+          ...(row.part2After !== undefined ? { part2After: row.part2After } : {}),
+          ...(row.comments ? { comments: row.comments } : {}),
+          ...(Object.keys(row.answers).length > 0 ? { answers: row.answers } : {}),
+          feedback: feedbackPayload,
           source: 'imported',
           ...(row.rawIdentifier && !row.matchedEmail ? { originalIdentifier: row.rawIdentifier } : {}),
-          feedback: feedbackPayload
+          importedAt: nowIso
         };
 
         ops.push({
           kind: 'set',
-          id: regId,
-          data: cleanForFirestore(newRegistration) as unknown as Record<string, unknown>
+          id: evalId,
+          data: cleanForFirestore(evaluationDoc) as unknown as Record<string, unknown>
         });
         newlyCreatedCount++;
       }
 
-      // Commit in batches <= 400 operations (Firestore max is 500 per batch)
+      // Commit strictly to evaluation_responses in batches <= 400 operations
       const CHUNK_SIZE = 400;
       const totalChunks = Math.max(1, Math.ceil(ops.length / CHUNK_SIZE));
 
       for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
         const chunkIndex = Math.floor(i / CHUNK_SIZE) + 1;
-        setProgressText(`กำลังบันทึกข้อมูลเข้าฐานข้อมูล... (ชุดที่ ${chunkIndex} / ${totalChunks})`);
+        setProgressText(`กำลังบันทึกผลประเมินเข้าฐานข้อมูล... (ชุดที่ ${chunkIndex} / ${totalChunks})`);
         const batch = writeBatch(db);
         const chunk = ops.slice(i, i + CHUNK_SIZE);
 
         for (const op of chunk) {
-          const ref = doc(db, 'registrations', op.id);
+          const ref = doc(db, 'evaluation_responses', op.id);
           if (op.kind === 'delete') {
             batch.delete(ref);
-          } else if (op.kind === 'update') {
-            batch.update(ref, op.data);
           } else {
             batch.set(ref, op.data);
           }
@@ -368,14 +339,13 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
         await batch.commit();
       }
 
-      // Calculate combined average satisfaction after import for feedback banner
       const skippedDuplicateCount = skipInFileDuplicates ? validation.inFileDuplicateCount : 0;
 
       onImportComplete({
         courseId: course.id,
         courseTitle: course.title,
-        importedCount: newlyCreatedCount + updatedExistingCount,
-        updatedExistingCount,
+        importedCount: newlyCreatedCount,
+        updatedExistingCount: matchedRegPreviewCount,
         replacedRemovedCount,
         skippedInvalidCount: validation.invalidRows.length,
         skippedDuplicateCount,
@@ -386,7 +356,7 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
     } catch (err) {
       console.error('Evaluation import write error:', err);
       try {
-        handleFirestoreError(err, OperationType.WRITE, 'registrations');
+        handleFirestoreError(err, OperationType.WRITE, 'evaluation_responses');
       } catch (wrapped) {
         setSubmitError(
           `บันทึกข้อมูลไม่สำเร็จ: ${wrapped instanceof Error ? wrapped.message : 'กรุณาตรวจสอบสิทธิ์แอดมินและรูปแบบข้อมูลอีกครั้ง'}`
@@ -399,26 +369,26 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[999] bg-[#071A4B]/75 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[999] bg-[#2E1F47]/45 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-[#FAF8F5] rounded-3xl border border-[#E9E4F5] shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in duration-200">
         {/* Header */}
-        <div className="px-6 py-5 border-b border-white/10 border-b-2 border-b-[#F97316] flex items-start justify-between gap-4 bg-[#071A4B] text-white">
+        <div className="px-6 py-5 border-b border-[#E9E4F5] flex items-start justify-between gap-4 bg-[#F5F3FF] text-[#2E1F47]">
           <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0 shadow-xs">
+            <div className="w-11 h-11 rounded-2xl bg-[#7C3AED] text-white flex items-center justify-center shrink-0 shadow-xs">
               <Upload className="h-5 w-5" />
             </div>
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="inline-block w-5 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
-                <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-slate-300">
+                <span className="inline-block w-5 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
+                <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#7C3AED]">
                   External Evaluation Import
                 </span>
               </div>
-              <h3 className="text-lg font-extrabold text-white">
-                นำเข้าผลประเมินจาก <span className="text-[#F97316]">Excel / CSV</span>
+              <h3 className="text-lg font-extrabold text-[#2E1F47]">
+                นำเข้าผลประเมินจาก <span className="text-[#EA580C]">Excel / CSV</span>
               </h3>
-              <p className="text-xs text-slate-300 font-medium">
-                หลักสูตร: <span className="font-bold text-white">{course.title}</span>
+              <p className="text-xs text-[#64748B] font-medium">
+                หลักสูตร: <span className="font-bold text-[#2E1F47]">{course.title}</span> (จัดเก็บแยกเฉพาะผลประเมิน ไม่กระทบรายชื่อผู้ลงทะเบียน)
               </p>
             </div>
           </div>
@@ -427,16 +397,16 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
             <button
               type="button"
               onClick={() => downloadEvaluationTemplate(course.title, part3Questions)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/15 bg-[#0D2566] hover:bg-white/15 text-white text-xs font-bold transition cursor-pointer"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#DDD6FE] bg-white hover:bg-[#EDE9FE] text-[#2E1F47] text-xs font-bold transition cursor-pointer"
             >
-              <Download className="h-3.5 w-3.5 text-[#F97316]" />
+              <Download className="h-3.5 w-3.5 text-[#7C3AED]" />
               <span>ดาวน์โหลดไฟล์ตัวอย่าง (.csv)</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="p-2 rounded-full border border-white/15 bg-[#0D2566] hover:bg-white/15 text-slate-200 hover:text-white transition cursor-pointer disabled:opacity-40"
+              className="p-2 rounded-full border border-[#DDD6FE] bg-white hover:bg-[#EDE9FE] text-[#2E1F47] transition cursor-pointer disabled:opacity-40"
               aria-label="ปิดหน้าต่าง"
             >
               <X className="h-4 w-4" />
@@ -459,12 +429,12 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
               const file = e.dataTransfer.files?.[0] || null;
               handleFileSelected(file);
             }}
-            className={`rounded-2xl border-2 border-dashed p-6 transition ${
+            className={`rounded-3xl border-2 border-dashed p-6 transition ${
               isDragging
-                ? 'border-[#F97316] bg-orange-50/70'
+                ? 'border-[#7C3AED] bg-[#EDE9FE]/70'
                 : parsedSheet
-                ? 'border-emerald-300 bg-emerald-50/40'
-                : 'border-[#CBD5E1] bg-[#F5F7FA] hover:border-[#071A4B]'
+                ? 'border-emerald-300 bg-emerald-50/50'
+                : 'border-[#DDD6FE] bg-white hover:border-[#8B5CF6]'
             }`}
           >
             <input
@@ -476,29 +446,29 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
             />
 
             {parsing ? (
-              <div className="flex flex-col items-center justify-center py-4 gap-2 text-[#071A4B]">
-                <Loader2 className="h-7 w-7 animate-spin text-[#F97316]" />
+              <div className="flex flex-col items-center justify-center py-4 gap-2 text-[#2E1F47]">
+                <Loader2 className="h-7 w-7 animate-spin text-[#7C3AED]" />
                 <p className="text-xs font-bold">กำลังอ่านและถอดรหัสไฟล์ภาษาไทย...</p>
               </div>
             ) : !parsedSheet ? (
               <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5 text-center sm:text-left">
-                  <div className="w-12 h-12 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
-                    <FileSpreadsheet className="h-5 w-5 text-[#F97316]" />
+                  <div className="w-12 h-12 rounded-2xl bg-[#F3F0FF] text-[#7C3AED] border border-[#DDD6FE] flex items-center justify-center shrink-0">
+                    <FileSpreadsheet className="h-5 w-5" />
                   </div>
                   <div className="space-y-1">
-                    <p className="text-sm font-extrabold text-[#071A4B]">
+                    <p className="text-sm font-extrabold text-[#2E1F47]">
                       ลากไฟล์ผลประเมินมาวางที่นี่ หรือเลือกไฟล์จากเครื่อง
                     </p>
-                    <p className="text-xs text-slate-500">
-                      รองรับไฟล์ <span className="font-bold text-[#071A4B]">.xlsx, .xls, .csv</span> (รองรับภาษาไทย UTF-8 และ Windows-874 จาก Google Forms / Excel)
+                    <p className="text-xs text-[#64748B]">
+                      รองรับไฟล์ <span className="font-bold text-[#2E1F47]">.xlsx, .xls, .csv</span> (รองรับภาษาไทย UTF-8 และ Windows-874 จาก Google Forms / Excel)
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-5 py-2.5 rounded-full bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold shadow-xs transition shrink-0 cursor-pointer"
+                  className="px-5 py-2.5 rounded-full bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-bold shadow-xs transition shrink-0 cursor-pointer"
                 >
                   เลือกไฟล์จากเครื่อง
                 </button>
@@ -510,9 +480,9 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                     <CheckCircle className="h-5 w-5" />
                   </div>
                   <div>
-                    <p className="text-xs font-extrabold text-[#071A4B]">
+                    <p className="text-xs font-extrabold text-[#2E1F47]">
                       {parsedSheet.fileName}
-                      <span className="ml-2 text-[11px] font-semibold text-slate-500">
+                      <span className="ml-2 text-[11px] font-semibold text-[#64748B]">
                         (แผ่นงาน: {parsedSheet.sheetName})
                       </span>
                     </p>
@@ -525,14 +495,14 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-4 py-2 rounded-full border border-[#E2E8F0] bg-white hover:border-[#071A4B] text-[#071A4B] text-xs font-bold transition cursor-pointer"
+                    className="px-4 py-2 rounded-full border border-[#DDD6FE] bg-white hover:bg-[#F3F0FF] text-[#2E1F47] text-xs font-bold transition cursor-pointer"
                   >
                     เปลี่ยนไฟล์
                   </button>
                   <button
                     type="button"
                     onClick={resetFileState}
-                    className="px-3.5 py-2 rounded-full border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 text-xs font-bold transition cursor-pointer"
+                    className="px-3.5 py-2 rounded-full border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-bold transition cursor-pointer"
                   >
                     ล้างไฟล์
                   </button>
@@ -552,20 +522,20 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
           {parsedSheet && validation && (
             <>
               {/* Step 1: Column Mapping */}
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-5">
-                <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+              <div className="bg-white border border-[#E9E4F5] rounded-3xl p-5 space-y-5 shadow-xs">
+                <div className="flex items-center justify-between border-b border-[#E9E4F5] pb-3">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
-                      <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C]">
+                      <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
+                      <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#7C3AED]">
                         Column Mapping
                       </span>
                     </div>
-                    <h4 className="text-sm font-extrabold text-[#071A4B] mt-0.5">
+                    <h4 className="text-sm font-extrabold text-[#2E1F47] mt-0.5">
                       ตรวจสอบและจับคู่คอลัมน์จากไฟล์อัปโหลด
                     </h4>
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-500">
+                  <span className="text-[11px] font-semibold text-[#64748B]">
                     ระบบตรวจจับให้อัตโนมัติ สามารถปรับเปลี่ยนได้
                   </span>
                 </div>
@@ -573,15 +543,15 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {/* Email / Identifier */}
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[#071A4B] block">
-                      อีเมลผู้ตอบ / รหัสอ้างอิง <span className="text-slate-400 font-normal">(ไม่บังคับ)</span>
+                    <label className="text-[11px] font-bold text-[#2E1F47] block">
+                      อีเมลผู้ตอบ / รหัสอ้างอิง <span className="text-[#64748B] font-normal">(ไม่บังคับ)</span>
                     </label>
                     <select
                       value={mapping.emailCol}
                       onChange={e => setMapping(prev => ({ ...prev, emailCol: e.target.value }))}
-                      className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-semibold text-[#071A4B] focus:outline-none focus:border-[#F97316]"
+                      className="w-full bg-[#FAF8F5] border border-[#E9E4F5] p-2.5 rounded-2xl text-xs font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     >
-                      <option value="">-- ไม่ระบุ (สร้างรหัสนำเข้าอัตโนมัติ) --</option>
+                      <option value="">-- ไม่ระบุ (อ้างอิงจากชื่อ/ลำดับ) --</option>
                       {parsedSheet.headers.map(h => (
                         <option key={h} value={h}>{h}</option>
                       ))}
@@ -590,13 +560,13 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
 
                   {/* Department */}
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[#071A4B] block">
-                      สังกัด / คณะ / หน่วยงาน <span className="text-slate-400 font-normal">(ไม่บังคับ)</span>
+                    <label className="text-[11px] font-bold text-[#2E1F47] block">
+                      สังกัด / คณะ / หน่วยงาน <span className="text-[#64748B] font-normal">(ไม่บังคับ)</span>
                     </label>
                     <select
                       value={mapping.departmentCol}
                       onChange={e => setMapping(prev => ({ ...prev, departmentCol: e.target.value }))}
-                      className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-semibold text-[#071A4B] focus:outline-none focus:border-[#F97316]"
+                      className="w-full bg-[#FAF8F5] border border-[#E9E4F5] p-2.5 rounded-2xl text-xs font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     >
                       <option value="">-- ไม่ระบุ --</option>
                       {parsedSheet.headers.map(h => (
@@ -607,15 +577,15 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
 
                   {/* Respondent Name */}
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[#071A4B] block">
-                      ชื่อผู้ประเมิน <span className="text-slate-400 font-normal">(ไม่บังคับ)</span>
+                    <label className="text-[11px] font-bold text-[#2E1F47] block">
+                      ชื่อผู้ประเมิน <span className="text-[#64748B] font-normal">(ไม่บังคับ)</span>
                     </label>
                     <select
                       value={mapping.nameCol}
                       onChange={e => setMapping(prev => ({ ...prev, nameCol: e.target.value }))}
-                      className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-semibold text-[#071A4B] focus:outline-none focus:border-[#F97316]"
+                      className="w-full bg-[#FAF8F5] border border-[#E9E4F5] p-2.5 rounded-2xl text-xs font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     >
-                      <option value="">-- ไม่ระบุ (ดึงจากฐานข้อมูลหรือใช้ชื่อนำเข้า) --</option>
+                      <option value="">-- ไม่ระบุ (ดึงจากฐานข้อมูลหรือใช้ชื่อผู้ตอบ) --</option>
                       {parsedSheet.headers.map(h => (
                         <option key={h} value={h}>{h}</option>
                       ))}
@@ -624,13 +594,13 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
 
                   {/* Recommendation */}
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[#071A4B] block">
-                      คะแนนแนะนำต่อ (1–5) <span className="text-slate-400 font-normal">(ไม่บังคับ)</span>
+                    <label className="text-[11px] font-bold text-[#2E1F47] block">
+                      คะแนนแนะนำต่อ (1–5) <span className="text-[#64748B] font-normal">(ไม่บังคับ)</span>
                     </label>
                     <select
                       value={mapping.recommendationCol}
                       onChange={e => setMapping(prev => ({ ...prev, recommendationCol: e.target.value }))}
-                      className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-semibold text-[#071A4B] focus:outline-none focus:border-[#F97316]"
+                      className="w-full bg-[#FAF8F5] border border-[#E9E4F5] p-2.5 rounded-2xl text-xs font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     >
                       <option value="">-- ไม่มีคอลัมน์แนะนำต่อ --</option>
                       {parsedSheet.headers.map(h => (
@@ -641,13 +611,13 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
 
                   {/* Part 2 Before */}
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[#071A4B] block">
-                      ความรู้ก่อนอบรม (1–5) <span className="text-slate-400 font-normal">(ไม่บังคับ)</span>
+                    <label className="text-[11px] font-bold text-[#2E1F47] block">
+                      ความรู้ก่อนอบรม (1–5) <span className="text-[#64748B] font-normal">(ไม่บังคับ)</span>
                     </label>
                     <select
                       value={mapping.part2BeforeCol}
                       onChange={e => setMapping(prev => ({ ...prev, part2BeforeCol: e.target.value }))}
-                      className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-semibold text-[#071A4B] focus:outline-none focus:border-[#F97316]"
+                      className="w-full bg-[#FAF8F5] border border-[#E9E4F5] p-2.5 rounded-2xl text-xs font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     >
                       <option value="">-- ไม่ระบุ --</option>
                       {parsedSheet.headers.map(h => (
@@ -658,13 +628,13 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
 
                   {/* Part 2 After */}
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[#071A4B] block">
-                      ความรู้หลังอบรม (1–5) <span className="text-slate-400 font-normal">(ไม่บังคับ)</span>
+                    <label className="text-[11px] font-bold text-[#2E1F47] block">
+                      ความรู้หลังอบรม (1–5) <span className="text-[#64748B] font-normal">(ไม่บังคับ)</span>
                     </label>
                     <select
                       value={mapping.part2AfterCol}
                       onChange={e => setMapping(prev => ({ ...prev, part2AfterCol: e.target.value }))}
-                      className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-semibold text-[#071A4B] focus:outline-none focus:border-[#F97316]"
+                      className="w-full bg-[#FAF8F5] border border-[#E9E4F5] p-2.5 rounded-2xl text-xs font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     >
                       <option value="">-- ไม่ระบุ --</option>
                       {parsedSheet.headers.map(h => (
@@ -676,13 +646,13 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
 
                 {/* Open-ended Comments */}
                 <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-[#071A4B] block">
-                    ข้อเสนอแนะ / ความคิดเห็นเพิ่มเติม <span className="text-slate-400 font-normal">(ไม่บังคับ)</span>
+                  <label className="text-[11px] font-bold text-[#2E1F47] block">
+                    ข้อเสนอแนะ / ความคิดเห็นเพิ่มเติม <span className="text-[#64748B] font-normal">(ไม่บังคับ)</span>
                   </label>
                   <select
                     value={mapping.commentsCol}
                     onChange={e => setMapping(prev => ({ ...prev, commentsCol: e.target.value }))}
-                    className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-semibold text-[#071A4B] focus:outline-none focus:border-[#F97316]"
+                    className="w-full bg-[#FAF8F5] border border-[#E9E4F5] p-2.5 rounded-2xl text-xs font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                   >
                     <option value="">-- ไม่มีคอลัมน์ข้อเสนอแนะ --</option>
                     {parsedSheet.headers.map(h => (
@@ -692,12 +662,12 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                 </div>
 
                 {/* Multi-column Rating Mapper */}
-                <div className="space-y-2.5 pt-2 border-t border-[#E2E8F0]">
+                <div className="space-y-2.5 pt-2 border-t border-[#E9E4F5]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-extrabold text-[#071A4B]">
+                    <label className="text-xs font-extrabold text-[#2E1F47]">
                       คอลัมน์คะแนนความพึงพอใจ (ระดับ 1–5) <span className="text-[#EA580C]">* เลือกได้หลายข้อคำถาม</span>
                     </label>
-                    <span className="text-[11px] text-slate-500">
+                    <span className="text-[11px] text-[#64748B]">
                       ระบบจะคำนวณค่าเฉลี่ยจากคอลัมน์ที่เลือกเป็นคะแนนความพึงพอใจรวมต่อคน
                     </span>
                   </div>
@@ -710,10 +680,10 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                       return (
                         <div
                           key={header}
-                          className={`rounded-xl border p-2.5 transition flex flex-col gap-2 ${
+                          className={`rounded-2xl border p-2.5 transition flex flex-col gap-2 ${
                             activeItem
-                              ? 'border-[#F97316] bg-orange-50/50'
-                              : 'border-[#E2E8F0] bg-[#F5F7FA]'
+                              ? 'border-[#8B5CF6] bg-[#F5F3FF]'
+                              : 'border-[#E9E4F5] bg-[#FAF8F5]'
                           }`}
                         >
                           <label className="flex items-start gap-2 cursor-pointer select-none">
@@ -721,14 +691,14 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                               type="checkbox"
                               checked={Boolean(activeItem)}
                               onChange={() => toggleRatingColumn(header)}
-                              className="mt-0.5 rounded text-[#F97316] focus:ring-[#F97316] cursor-pointer"
+                              className="mt-0.5 rounded text-[#7C3AED] focus:ring-[#7C3AED] cursor-pointer"
                             />
                             <div className="flex-1 min-w-0">
-                              <span className="text-xs font-bold text-[#071A4B] break-words block">
+                              <span className="text-xs font-bold text-[#2E1F47] break-words block">
                                 {header}
                               </span>
                               {isNumeric && (
-                                <span className="inline-block text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full mt-1">
+                                <span className="inline-block text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full mt-1">
                                   ตรวจพบตัวเลข 1–5
                                 </span>
                               )}
@@ -739,7 +709,7 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                             <select
                               value={activeItem.targetQuestionId}
                               onChange={e => updateRatingTargetQuestion(header, e.target.value)}
-                              className="w-full bg-white border border-orange-200 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-[#071A4B] focus:outline-none focus:border-[#F97316]"
+                              className="w-full bg-white border border-[#DDD6FE] px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                             >
                               <option value="__overall__">รวมในค่าเฉลี่ยความพึงพอใจโดยรวม</option>
                               {ratingQuestions.map((q, idx) => (
@@ -757,19 +727,19 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
               </div>
 
               {/* Step 2: Import Mode */}
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-3">
+              <div className="bg-white border border-[#E9E4F5] rounded-3xl p-5 space-y-3 shadow-xs">
                 <div className="flex items-center gap-2">
-                  <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
-                  <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C]">
+                  <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
+                  <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#7C3AED]">
                     Import Mode
                   </span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <label
-                    className={`p-3.5 rounded-xl border cursor-pointer transition flex items-start gap-3 ${
+                    className={`p-3.5 rounded-2xl border cursor-pointer transition flex items-start gap-3 ${
                       importMode === 'append'
-                        ? 'border-[#071A4B] border-b-2 border-b-[#F97316] bg-[#071A4B]/5'
-                        : 'border-[#E2E8F0] bg-[#F5F7FA] hover:border-slate-300'
+                        ? 'border-[#7C3AED] bg-[#F5F3FF]'
+                        : 'border-[#E9E4F5] bg-[#FAF8F5] hover:border-[#DDD6FE]'
                     }`}
                   >
                     <input
@@ -777,23 +747,23 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                       name="importMode"
                       checked={importMode === 'append'}
                       onChange={() => setImportMode('append')}
-                      className="mt-1 text-[#F97316] focus:ring-[#F97316]"
+                      className="mt-1 text-[#7C3AED] focus:ring-[#7C3AED]"
                     />
                     <div className="space-y-0.5">
-                      <span className="text-xs font-extrabold text-[#071A4B] block">
+                      <span className="text-xs font-extrabold text-[#2E1F47] block">
                         เพิ่มข้อมูลต่อท้าย (Append)
                       </span>
-                      <span className="text-[11px] text-slate-500 block leading-relaxed">
-                        เก็บผลประเมินที่มีอยู่เดิมทั้งหมด และเพิ่ม/อัปเดตข้อมูลจากไฟล์นี้เข้าไป
+                      <span className="text-[11px] text-[#64748B] block leading-relaxed">
+                        เก็บผลประเมินที่มีอยู่เดิมทั้งหมด และเพิ่มผลประเมินจากไฟล์นี้เข้าไปในคลังผลประเมิน
                       </span>
                     </div>
                   </label>
 
                   <label
-                    className={`p-3.5 rounded-xl border cursor-pointer transition flex items-start gap-3 ${
+                    className={`p-3.5 rounded-2xl border cursor-pointer transition flex items-start gap-3 ${
                       importMode === 'replace'
-                        ? 'border-[#F97316] border-b-2 border-b-[#F97316] bg-orange-50/70'
-                        : 'border-[#E2E8F0] bg-[#F5F7FA] hover:border-slate-300'
+                        ? 'border-[#FB923C] bg-[#FFF4EC]'
+                        : 'border-[#E9E4F5] bg-[#FAF8F5] hover:border-[#FED7AA]'
                     }`}
                   >
                     <input
@@ -801,26 +771,26 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                       name="importMode"
                       checked={importMode === 'replace'}
                       onChange={() => setImportMode('replace')}
-                      className="mt-1 text-[#F97316] focus:ring-[#F97316]"
+                      className="mt-1 text-[#EA580C] focus:ring-[#EA580C]"
                     />
                     <div className="space-y-0.5">
-                      <span className="text-xs font-extrabold text-[#071A4B] block">
+                      <span className="text-xs font-extrabold text-[#2E1F47] block">
                         แทนที่ข้อมูลที่เคยนำเข้าของหลักสูตรนี้ (Replace Imported)
                       </span>
-                      <span className="text-[11px] text-slate-500 block leading-relaxed">
-                        ล้างเฉพาะผลประเมินที่เคยนำเข้าก่อนหน้า ({existingImportedCount} รายการ) โดยไม่ลบผลประเมินที่ผู้เรียนกรอกผ่านระบบจริง
+                      <span className="text-[11px] text-[#64748B] block leading-relaxed">
+                        ล้างเฉพาะผลประเมินนำเข้าก่อนหน้า ({existingImportedCount} รายการ) โดยไม่กระทบรายชื่อผู้ลงทะเบียนจริง
                       </span>
                     </div>
                   </label>
                 </div>
 
                 {validation.inFileDuplicateCount > 0 && (
-                  <label className="flex items-center gap-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 px-3.5 py-2.5 rounded-xl cursor-pointer">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 px-3.5 py-2.5 rounded-2xl cursor-pointer">
                     <input
                       type="checkbox"
                       checked={skipInFileDuplicates}
                       onChange={e => setSkipInFileDuplicates(e.target.checked)}
-                      className="rounded text-[#F97316] focus:ring-[#F97316]"
+                      className="rounded text-[#7C3AED] focus:ring-[#7C3AED]"
                     />
                     <span>
                       พบอีเมล/รหัสซ้ำกันภายในไฟล์ {validation.inFileDuplicateCount} แถว — ข้ามแถวที่ซ้ำ (เก็บเฉพาะรายการแรก)
@@ -830,16 +800,16 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
               </div>
 
               {/* Step 3: Validation Summary & Preview */}
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
+              <div className="bg-white border border-[#E9E4F5] rounded-3xl p-5 space-y-4 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
-                      <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C]">
+                      <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
+                      <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#7C3AED]">
                         Validation & Preview
                       </span>
                     </div>
-                    <h4 className="text-sm font-extrabold text-[#071A4B] mt-0.5">
+                    <h4 className="text-sm font-extrabold text-[#2E1F47] mt-0.5">
                       สรุปผลการตรวจสอบข้อมูลก่อนนำเข้า
                     </h4>
                   </div>
@@ -847,7 +817,7 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                     <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
                       พร้อมนำเข้า {rowsToWrite.length} แถว
                     </span>
-                    <span className="px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-[#EA580C] text-[11px] font-bold">
+                    <span className="px-3 py-1 rounded-full bg-[#FFF4EC] border border-[#FED7AA] text-[#9A3412] text-[11px] font-bold">
                       พึงพอใจเฉลี่ย ★ {predictedImportAvg > 0 ? predictedImportAvg.toFixed(2) : '-'} / 5
                     </span>
                     {validation.invalidRows.length > 0 && (
@@ -860,7 +830,7 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                       </button>
                     )}
                     {validation.existingMatchCount > 0 && (
-                      <span className="px-3 py-1 rounded-full bg-slate-100 border border-[#E2E8F0] text-[#071A4B] text-[11px] font-bold">
+                      <span className="px-3 py-1 rounded-full bg-[#F3F0FF] border border-[#DDD6FE] text-[#2E1F47] text-[11px] font-bold">
                         ตรงกับผู้ลงทะเบียนเดิม {validation.existingMatchCount} คน
                       </span>
                     )}
@@ -868,7 +838,7 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                 </div>
 
                 {showInvalidDetails && validation.invalidRows.length > 0 && (
-                  <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 space-y-1.5 text-xs text-rose-900">
+                  <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 space-y-1.5 text-xs text-rose-900">
                     <p className="font-bold flex items-center gap-1.5">
                       <Trash2 className="h-3.5 w-3.5 text-rose-600" />
                       <span>รายการแถวที่ไม่ผ่านการตรวจสอบ (ระบบจะข้ามอัตโนมัติ):</span>
@@ -887,57 +857,57 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                 )}
 
                 {validation.emptySkippedCount > 0 && (
-                  <div className="flex items-center gap-2 text-[11px] text-slate-500 font-medium">
-                    <Info className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <div className="flex items-center gap-2 text-[11px] text-[#64748B] font-medium">
+                    <Info className="h-3.5 w-3.5 text-[#8B5CF6] shrink-0" />
                     <span>ข้ามแถวว่างเปล่าท้ายตารางอัตโนมัติ {validation.emptySkippedCount} แถว</span>
                   </div>
                 )}
 
-                <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
+                <div className="overflow-x-auto rounded-2xl border border-[#E9E4F5]">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="bg-[#F5F7FA] border-b border-[#E2E8F0] text-[11px] font-bold text-[#071A4B]">
+                      <tr className="bg-[#F5F3FF] border-b border-[#E9E4F5] text-[11px] font-bold text-[#2E1F47]">
                         <th className="py-2.5 px-3 w-14 text-center">แถว</th>
                         <th className="py-2.5 px-3">ผู้ประเมิน / อีเมล</th>
                         <th className="py-2.5 px-3">สังกัด</th>
                         <th className="py-2.5 px-3 text-center">พึงพอใจ</th>
                         <th className="py-2.5 px-3 text-center">แนะนำต่อ</th>
                         <th className="py-2.5 px-3">ข้อเสนอแนะ (ตัวอย่าง)</th>
-                        <th className="py-2.5 px-3 text-center">สถานะ</th>
+                        <th className="py-2.5 px-3 text-center">ประเภทการจับคู่</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]/70">
+                    <tbody className="divide-y divide-[#E9E4F5]/80">
                       {rowsToWrite.slice(0, 8).map(row => (
-                        <tr key={row.rowIndex} className="hover:bg-[#F5F7FA]">
-                          <td className="py-2 px-3 text-center font-mono text-slate-400 tabular-nums">
+                        <tr key={row.rowIndex} className="hover:bg-[#FAF8F5]">
+                          <td className="py-2 px-3 text-center font-mono text-[#64748B] tabular-nums">
                             {row.rowIndex}
                           </td>
                           <td className="py-2 px-3">
-                            <div className="font-bold text-[#071A4B] truncate max-w-[180px]">{row.name}</div>
+                            <div className="font-bold text-[#2E1F47] truncate max-w-[180px]">{row.name}</div>
                             {row.rawIdentifier && (
-                              <div className="text-[10px] text-slate-400 font-mono truncate max-w-[180px]">
+                              <div className="text-[10px] text-[#64748B] font-mono truncate max-w-[180px]">
                                 {row.rawIdentifier}
                               </div>
                             )}
                           </td>
-                          <td className="py-2 px-3 text-slate-600 truncate max-w-[150px]">{row.department}</td>
-                          <td className="py-2 px-3 text-center font-extrabold text-[#EA580C] tabular-nums">
+                          <td className="py-2 px-3 text-[#334155] truncate max-w-[150px]">{row.department}</td>
+                          <td className="py-2 px-3 text-center font-extrabold text-[#9A3412] tabular-nums">
                             ★ {row.satisfaction.toFixed(2)}
                           </td>
-                          <td className="py-2 px-3 text-center font-bold text-[#071A4B] tabular-nums">
+                          <td className="py-2 px-3 text-center font-bold text-[#2E1F47] tabular-nums">
                             {row.recommendation !== undefined ? row.recommendation.toFixed(2) : '-'}
                           </td>
-                          <td className="py-2 px-3 text-slate-500 truncate max-w-[200px]">
+                          <td className="py-2 px-3 text-[#64748B] truncate max-w-[200px]">
                             {row.comments || '-'}
                           </td>
                           <td className="py-2 px-3 text-center">
                             {row.existingRegistrationId ? (
-                              <span className="inline-block px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold">
-                                อัปเดตผู้ลงทะเบียน
+                              <span className="inline-block px-2 py-0.5 rounded-full bg-[#EDE9FE] text-[#2E1F47] text-[10px] font-bold">
+                                อ้างอิงผู้ลงทะเบียนเดิม
                               </span>
                             ) : (
-                              <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
-                                นำเข้าใหม่
+                              <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-bold">
+                                ผลประเมินนำเข้า
                               </span>
                             )}
                           </td>
@@ -945,7 +915,7 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                       ))}
                       {rowsToWrite.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="py-6 text-center text-slate-400 italic">
+                          <td colSpan={7} className="py-6 text-center text-[#64748B] italic">
                             ไม่มีแถวที่พร้อมนำเข้า กรุณาตรวจสอบคอลัมน์คะแนนความพึงพอใจ (1–5)
                           </td>
                         </tr>
@@ -954,7 +924,7 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                   </table>
                 </div>
                 {rowsToWrite.length > 8 && (
-                  <p className="text-[11px] text-slate-400 text-right tabular-nums">
+                  <p className="text-[11px] text-[#64748B] text-right tabular-nums">
                     แสดงตัวอย่าง 8 รายการแรกจากทั้งหมด {rowsToWrite.length} รายการที่จะนำเข้า
                   </p>
                 )}
@@ -971,15 +941,15 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-[#E2E8F0] bg-[#F5F7FA] flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="text-xs font-semibold text-slate-500">
+        <div className="px-6 py-4 border-t border-[#E9E4F5] bg-[#F5F3FF] flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="text-xs font-semibold text-[#64748B]">
             {submitting && progressText ? (
-              <span className="flex items-center gap-2 text-[#071A4B] font-bold">
-                <Loader2 className="h-4 w-4 animate-spin text-[#F97316]" />
+              <span className="flex items-center gap-2 text-[#2E1F47] font-bold">
+                <Loader2 className="h-4 w-4 animate-spin text-[#7C3AED]" />
                 {progressText}
               </span>
             ) : (
-              <span>ข้อมูลจะถูกตรวจสอบและจัดเก็บเข้าสู่ฐานข้อมูลของหลักสูตรนี้โดยตรง</span>
+              <span>ข้อมูลจะถูกจัดเก็บเข้าสู่คลังผลประเมินของหลักสูตรนี้โดยไม่เพิ่มรายชื่อลงทะเบียน</span>
             )}
           </div>
           <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
@@ -987,7 +957,7 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="px-5 py-2 rounded-full border border-[#E2E8F0] bg-white hover:border-[#071A4B] text-[#071A4B] text-xs font-bold transition min-h-[38px] cursor-pointer disabled:opacity-40"
+              className="px-5 py-2 rounded-full border border-[#DDD6FE] bg-white hover:bg-[#EDE9FE] text-[#2E1F47] text-xs font-bold transition min-h-[38px] cursor-pointer disabled:opacity-40"
             >
               ยกเลิก
             </button>
@@ -1002,7 +972,7 @@ export const EvaluationImportModal: React.FC<EvaluationImportModalProps> = ({
                 mapping.ratingCols.length === 0
               }
               onClick={handleConfirmImport}
-              className="px-6 py-2 rounded-full bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold shadow-sm transition flex items-center gap-2 min-h-[38px] cursor-pointer"
+              className="px-6 py-2 rounded-full bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold shadow-sm transition flex items-center gap-2 min-h-[38px] cursor-pointer"
             >
               {submitting ? (
                 <>

@@ -320,16 +320,16 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-[#071A4B] font-sans selection:bg-orange-100 selection:text-[#071A4B] flex flex-col justify-between" id="app-container">
+    <div className="min-h-screen bg-[#FAF8F5] text-[#2E1F47] font-sans selection:bg-violet-100 selection:text-[#2E1F47] flex flex-col justify-between" id="app-container">
       
       {/* Top Banner Accent */}
-      <div className="h-1.5 bg-gradient-to-r from-[#071A4B] via-[#0A2463] to-[#F97316] w-full" id="top-accent-line"></div>
+      <div className="h-1.5 bg-gradient-to-r from-[#7C3AED] via-[#8B5CF6] to-[#FB923C] w-full" id="top-accent-line"></div>
 
       {authLoading ? (
         <div className="flex-1 flex flex-col items-center justify-center p-6 min-h-[75vh]">
-          <div className="w-12 h-12 rounded-full border-[3px] border-slate-200 border-t-[#F97316] animate-spin mb-4"></div>
-          <p className="text-[#071A4B] text-sm font-bold tracking-tight">กำลังตรวจสอบสิทธิ์การเข้าถึง...</p>
-          <p className="text-slate-400 text-xs mt-1">Bangkok University Identity Verification</p>
+          <div className="w-12 h-12 rounded-full border-[3px] border-[#EDE9FE] border-t-[#7C3AED] animate-spin mb-4"></div>
+          <p className="text-[#2E1F47] text-sm font-bold tracking-tight">กำลังตรวจสอบสิทธิ์การเข้าถึง...</p>
+          <p className="text-[#64748B] text-xs mt-1">Bangkok University Identity Verification</p>
         </div>
       ) : (
         <main className="flex-grow flex flex-col">
@@ -346,15 +346,15 @@ export default function App() {
               >
                 {/* Branding Heading */}
                 <div className="text-center space-y-3 max-w-2xl" id="landing-brand">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-slate-500 flex items-center justify-center gap-2.5">
-                    <span className="inline-block w-5 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#64748B] flex items-center justify-center gap-2.5">
+                    <span className="inline-block w-5 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                     <span>Bangkok University · Staff Development</span>
                   </p>
-                  <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight text-[#071A4B] leading-[1.15]">
-                    BU Training <span className="text-[#F97316]">Management</span> System
+                  <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight text-[#2E1F47] leading-[1.15]">
+                    BU Training <span className="text-[#7C3AED]">Management</span> System
                   </h1>
-                  <p className="text-slate-600 text-sm md:text-base font-medium max-w-xl mx-auto leading-relaxed" id="app-tagline">
-                    ระบบบริหารจัดการลงทะเบียน เช็คอินเข้างาน และประเมินผลการอบรมสำหรับคณาจารย์และบุคลากรมหาวิทยาลัยกรุงเทพ
+                  <p className="text-[#4C3575] text-sm md:text-base font-medium max-w-xl mx-auto leading-relaxed" id="app-tagline">
+                    ระบบบริหารจัดการและลงทะเบียนการอบรมสำหรับคณาจารย์และบุคลากรมหาวิทยาลัยกรุงเทพ
                   </p>
                 </div>
 
@@ -363,42 +363,42 @@ export default function App() {
                   <motion.div 
                     initial={{ scale: 0.97, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
-                    className="bg-white border border-rose-200 text-rose-800 p-4 rounded-2xl text-xs max-w-md w-full flex gap-3 shadow-sm"
+                    className="bg-white border border-rose-200 text-rose-800 p-4 rounded-3xl text-xs max-w-md w-full flex gap-3 shadow-sm"
                     id="login-error-banner"
                   >
                     <div className="w-8 h-8 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0">
                       <AlertCircle className="h-4 w-4" />
                     </div>
                     <div>
-                      <strong className="block font-bold text-[#071A4B]">แจ้งเตือนระบบความปลอดภัย</strong>
+                      <strong className="block font-bold text-[#2E1F47]">แจ้งเตือนระบบความปลอดภัย</strong>
                       <p className="mt-1 leading-relaxed text-rose-700">{authError}</p>
                     </div>
                   </motion.div>
                 )}
 
                 {/* Unified Login Card */}
-                <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] p-8 sm:p-10 rounded-3xl shadow-[0_10px_35px_-10px_rgba(7,26,75,0.1)] max-w-md w-full text-center space-y-6" id="login-container-card">
+                <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] p-8 sm:p-10 rounded-3xl shadow-[0_12px_35px_-12px_rgba(124,58,237,0.12)] max-w-md w-full text-center space-y-6" id="login-container-card">
                   <div className="space-y-3">
-                    <div className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-[#071A4B] text-white shadow-sm mx-auto">
-                      <LogIn className="h-6 w-6 text-[#F97316]" />
+                    <div className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-[#F3F0FF] border border-[#DDD6FE] text-[#7C3AED] shadow-xs mx-auto">
+                      <LogIn className="h-6 w-6 text-[#7C3AED]" />
                     </div>
                     <div className="space-y-1">
-                      <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500 flex items-center justify-center gap-2">
-                        <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                      <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#64748B] flex items-center justify-center gap-2">
+                        <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                         <span>Single Sign-On Portal</span>
                       </p>
-                      <h2 className="text-2xl font-extrabold text-[#071A4B] tracking-tight">
-                        ลงชื่อเข้าใช้งาน<span className="text-[#F97316]">ระบบ</span>
+                      <h2 className="text-2xl font-extrabold text-[#2E1F47] tracking-tight">
+                        ลงชื่อเข้าใช้งาน<span className="text-[#7C3AED]">ระบบ</span>
                       </h2>
                     </div>
-                    <p className="text-xs text-slate-500 leading-relaxed">
+                    <p className="text-xs text-[#64748B] leading-relaxed">
                       กรุณาเข้าสู่ระบบด้วยบัญชี Google ของมหาวิทยาลัยกรุงเทพเพื่อเริ่มต้นใช้งาน
                     </p>
                   </div>
 
                   <button
                     onClick={() => handleLogin()}
-                    className="w-full group flex items-center justify-between bg-[#F97316] hover:bg-[#EA580C] text-white font-bold h-13 pl-6 pr-2 rounded-full transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#071A4B]"
+                    className="w-full group flex items-center justify-between bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold h-13 pl-6 pr-2 rounded-full transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7C3AED]"
                     id="btn-google-login"
                   >
                     <span className="flex items-center gap-3 text-sm">
@@ -407,24 +407,24 @@ export default function App() {
                       </svg>
                       <span className="whitespace-nowrap">เข้าสู่ระบบด้วย Google Account</span>
                     </span>
-                    <span className="w-9 h-9 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0 group-hover:translate-x-0.5 transition-transform duration-200">
+                    <span className="w-9 h-9 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0 group-hover:translate-x-0.5 transition-transform duration-200">
                       <ArrowRight className="h-4 w-4" />
                     </span>
                   </button>
 
-                  <div className="border-t border-slate-100 pt-5 flex flex-col items-center gap-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 tracking-[0.15em]">
+                  <div className="border-t border-[#E9E4F5] pt-5 flex flex-col items-center gap-1">
+                    <span className="text-[10px] uppercase font-bold text-[#64748B] tracking-[0.15em]">
                       ข้อจำกัดโดเมนเมลสมาชิก
                     </span>
-                    <p className="text-xs text-slate-600 font-medium">
-                      จำกัดเฉพาะอีเมลบุคลากร <span className="font-bold text-[#071A4B] font-mono">@bu.ac.th</span> เท่านั้น
+                    <p className="text-xs text-[#4C3575] font-medium">
+                      จำกัดเฉพาะอีเมลบุคลากร <span className="font-bold text-[#2E1F47] font-mono">@bu.ac.th</span> เท่านั้น
                     </p>
                   </div>
                 </div>
 
                 {/* Secure note */}
-                <p className="text-[11px] text-slate-500 text-center tracking-wide flex items-center gap-1.5">
-                  <Lock className="h-3.5 w-3.5 text-[#071A4B]" />
+                <p className="text-[11px] text-[#64748B] text-center tracking-wide flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5 text-[#7C3AED]" />
                   <span>Secured via Google Identity Protocol · Internal BU Staff Only</span>
                 </p>
               </motion.div>
@@ -448,15 +448,15 @@ export default function App() {
                   >
                     {/* Header Information */}
                     <div className="text-center space-y-2.5" id="role-selection-header">
-                      <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500 flex items-center justify-center gap-2">
-                        <span className="inline-block w-5 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                      <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#64748B] flex items-center justify-center gap-2">
+                        <span className="inline-block w-5 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                         <span>Authenticated · @bu.ac.th</span>
                       </p>
-                      <h1 className="text-2xl md:text-4xl font-extrabold text-[#071A4B] tracking-tight">
-                        เลือกบทบาท <span className="text-[#F97316]">เข้าใช้งานระบบ</span>
+                      <h1 className="text-2xl md:text-4xl font-extrabold text-[#2E1F47] tracking-tight">
+                        เลือกบทบาท <span className="text-[#7C3AED]">เข้าใช้งานระบบ</span>
                       </h1>
-                      <p className="text-xs md:text-sm text-slate-500 font-medium" id="selection-logged-info">
-                        ยินดีต้อนรับคุณ <strong className="text-[#071A4B]">{dbName || user.displayName || 'บุคลากร'}</strong> · <span className="font-mono text-slate-600">{user.email}</span>
+                      <p className="text-xs md:text-sm text-[#64748B] font-medium" id="selection-logged-info">
+                        ยินดีต้อนรับคุณ <strong className="text-[#2E1F47]">{dbName || user.displayName || 'บุคลากร'}</strong> · <span className="font-mono text-[#4C3575]">{user.email}</span>
                       </p>
                     </div>
 
@@ -467,29 +467,29 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setSelectedEntrance('user')}
-                        className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] hover:border-[#F97316] hover:shadow-[0_10px_30px_-10px_rgba(249,115,22,0.18)] rounded-2xl p-7 text-left cursor-pointer transition-all duration-200 group flex flex-col justify-between"
+                        className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] hover:border-[#FB923C] hover:shadow-[0_12px_30px_-10px_rgba(251,146,60,0.2)] rounded-3xl p-7 text-left cursor-pointer transition-all duration-200 group flex flex-col justify-between"
                         id="role-choice-user"
                       >
                         <div className="space-y-4">
-                          <div className="w-12 h-12 rounded-full bg-[#F97316] text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200">
+                          <div className="w-12 h-12 rounded-full bg-[#FFF4EC] border border-[#FED7AA] text-[#EA580C] flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200">
                             <User className="h-5 w-5" />
                           </div>
                           <div className="space-y-1.5">
-                            <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-500 flex items-center gap-2">
-                              <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                            <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-[#9A3412] flex items-center gap-2">
+                              <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                               <span>Participant Portal</span>
                             </p>
-                            <h2 className="text-lg font-extrabold text-[#071A4B] group-hover:text-[#EA580C] transition-colors">
+                            <h2 className="text-lg font-extrabold text-[#2E1F47] group-hover:text-[#EA580C] transition-colors">
                               ผู้เข้าร่วมอบรม (Participant)
                             </h2>
-                            <p className="text-slate-500 text-xs leading-relaxed">
-                              สำหรับคณาจารย์และบุคลากร เข้าลงทะเบียนจองสิทธิ์สัมมนา เช็คอินด้วย QR Code ทำแบบประเมิน และดาวน์โหลดวุฒิบัตร
+                            <p className="text-[#64748B] text-xs leading-relaxed">
+                              สำหรับคณาจารย์และบุคลากร เข้าลงทะเบียนจองสิทธิ์สัมมนา ตรวจสอบรายการลงทะเบียน และพิมพ์วุฒิบัตร
                             </p>
                           </div>
                         </div>
-                        <div className="mt-7 pt-4 border-t border-slate-100 flex items-center justify-between w-full">
-                          <span className="text-xs font-bold text-[#071A4B] group-hover:text-[#EA580C] transition-colors">เข้าใช้งานแบบผู้เข้าอบรม</span>
-                          <span className="w-8 h-8 rounded-full bg-[#071A4B] group-hover:bg-[#F97316] text-white flex items-center justify-center transition-colors">
+                        <div className="mt-7 pt-4 border-t border-[#E9E4F5] flex items-center justify-between w-full">
+                          <span className="text-xs font-bold text-[#2E1F47] group-hover:text-[#EA580C] transition-colors">เข้าใช้งานแบบผู้เข้าอบรม</span>
+                          <span className="w-8 h-8 rounded-full bg-[#EA580C] group-hover:bg-[#C2410C] text-white flex items-center justify-center transition-colors">
                             <ArrowRight className="h-4 w-4" />
                           </span>
                         </div>
@@ -500,54 +500,54 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setSelectedEntrance('admin')}
-                          className="bg-[#071A4B] border border-white/10 border-b-2 border-b-[#F97316] hover:bg-[#0A2463] hover:shadow-[0_10px_30px_-10px_rgba(7,26,75,0.28)] rounded-2xl p-7 text-left cursor-pointer transition-all duration-200 group flex flex-col justify-between text-white"
+                          className="bg-gradient-to-br from-[#F3F0FF] via-[#FDFBFF] to-[#FFF4EC] border border-[#DDD6FE] border-b-2 border-b-[#7C3AED] hover:border-[#7C3AED] hover:shadow-[0_12px_30px_-10px_rgba(124,58,237,0.2)] rounded-3xl p-7 text-left cursor-pointer transition-all duration-200 group flex flex-col justify-between text-[#2E1F47]"
                           id="role-choice-admin-allowed"
                         >
                           <div className="space-y-4">
-                            <div className="w-12 h-12 rounded-full bg-[#0D2566] border border-white/15 text-[#F97316] flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200">
+                            <div className="w-12 h-12 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200">
                               <ShieldCheck className="h-5 w-5" />
                             </div>
                             <div className="space-y-1.5">
-                              <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-300 flex items-center gap-2">
-                                <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                              <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-[#5B21B6] flex items-center gap-2">
+                                <span className="inline-block w-4 h-0.5 bg-[#7C3AED] rounded-full" aria-hidden="true" />
                                 <span>Authorized Admin</span>
                               </p>
-                              <h2 className="text-lg font-extrabold text-white">
-                                ผู้ดูแลระบบ / แอดมิน (<span className="text-[#F97316]">Admin</span>)
+                              <h2 className="text-lg font-extrabold text-[#2E1F47]">
+                                ผู้ดูแลระบบ / แอดมิน (<span className="text-[#7C3AED]">Admin</span>)
                               </h2>
-                              <p className="text-slate-300 text-xs leading-relaxed">
+                              <p className="text-[#4C3575] text-xs leading-relaxed">
                                 สำหรับทีมงานพัฒนาบุคลากร จัดการหลักสูตรอบรม ตรวจสอบรายชื่อผู้สมัคร ส่งจดหมายเชิญ และวิเคราะห์ผลประเมิน
                               </p>
                             </div>
                           </div>
-                          <div className="mt-7 pt-4 border-t border-white/10 flex items-center justify-between w-full">
-                            <span className="text-xs font-bold text-white">เข้าสู่ระบบบริหารจัดการ</span>
-                            <span className="w-8 h-8 rounded-full bg-[#F97316] text-white flex items-center justify-center group-hover:bg-[#EA580C] transition-colors">
+                          <div className="mt-7 pt-4 border-t border-[#DDD6FE] flex items-center justify-between w-full">
+                            <span className="text-xs font-bold text-[#2E1F47]">เข้าสู่ระบบบริหารจัดการ</span>
+                            <span className="w-8 h-8 rounded-full bg-[#7C3AED] group-hover:bg-[#6D28D9] text-white flex items-center justify-center transition-colors">
                               <ArrowRight className="h-4 w-4" />
                             </span>
                           </div>
                         </button>
                       ) : (
                         <div 
-                          className="bg-slate-50 border border-[#E2E8F0] rounded-2xl p-7 text-left opacity-75 relative flex flex-col justify-between cursor-not-allowed"
+                          className="bg-[#FAF8F5] border border-[#E9E4F5] rounded-3xl p-7 text-left opacity-75 relative flex flex-col justify-between cursor-not-allowed"
                           id="role-choice-admin-disabled"
                         >
                           <div className="space-y-4">
-                            <div className="w-12 h-12 rounded-full bg-slate-200 text-slate-500 flex items-center justify-center">
+                            <div className="w-12 h-12 rounded-full bg-[#EDE9FE] text-[#64748B] flex items-center justify-center">
                               <Lock className="h-5 w-5" />
                             </div>
                             <div className="space-y-1.5">
-                              <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-400">Restricted Access</p>
-                              <h2 className="text-lg font-bold text-slate-500">
+                              <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-[#64748B]">Restricted Access</p>
+                              <h2 className="text-lg font-bold text-[#4C3575]">
                                 ผู้ดูแลระบบ / แอดมิน (Admin)
                               </h2>
-                              <p className="text-slate-400 text-xs leading-relaxed">
+                              <p className="text-[#64748B] text-xs leading-relaxed">
                                 จำกัดสิทธิ์เฉพาะบุคลากรที่ได้รับการแต่งตั้งเป็นผู้ดูแลระบบเท่านั้น หากต้องการสิทธิ์กรุณาติดต่อทีมงาน
                               </p>
                             </div>
                           </div>
                           
-                          <div className="mt-7 pt-4 border-t border-slate-200/70 text-[11px] font-semibold text-slate-400 flex items-center gap-1.5">
+                          <div className="mt-7 pt-4 border-t border-[#E9E4F5] text-[11px] font-semibold text-[#64748B] flex items-center gap-1.5">
                             <Lock className="h-3.5 w-3.5" />
                             <span>สำหรับผู้ที่มีบัญชีสิทธิ์แอดมินเท่านั้น</span>
                           </div>
@@ -559,7 +559,7 @@ export default function App() {
                     {/* Simple Log Out Option on Role Selector */}
                     <button
                       onClick={handleLogout}
-                      className="mt-2 text-xs text-[#071A4B] hover:text-rose-600 font-bold flex items-center gap-2 bg-white border border-[#E2E8F0] hover:border-rose-200 px-6 py-2.5 rounded-full shadow-xs transition duration-150 cursor-pointer"
+                      className="mt-2 text-xs text-[#2E1F47] hover:text-rose-600 font-bold flex items-center gap-2 bg-white border border-[#E9E4F5] hover:border-rose-200 px-6 py-2.5 rounded-full shadow-xs transition duration-150 cursor-pointer"
                       id="btn-logout-from-selector"
                     >
                       <LogOut className="h-3.5 w-3.5" />
@@ -569,11 +569,11 @@ export default function App() {
                 ) : selectedEntrance === 'admin' && isAdmin ? (
                   <div className="relative">
                     {/* Switch layout button back to user view */}
-                    <div className="bg-[#071A4B] text-slate-200 px-4 sm:px-6 py-2.5 border-b border-white/10 text-xs font-semibold flex flex-wrap justify-between items-center gap-2 z-40 relative">
-                      <span className="text-slate-300">โหมดผู้ดูแลระบบ (Admin Workspace)</span>
+                    <div className="bg-[#F3F0FF] text-[#2E1F47] px-4 sm:px-6 py-2.5 border-b border-[#E9E4F5] text-xs font-semibold flex flex-wrap justify-between items-center gap-2 z-40 relative">
+                      <span className="text-[#4C3575] font-bold">โหมดผู้ดูแลระบบ (Admin Workspace)</span>
                       <button 
                         onClick={() => setSelectedEntrance('user')}
-                        className="bg-[#0D2566] border border-white/10 hover:bg-[#F97316] hover:border-[#F97316] text-white rounded-full px-4 py-1.5 flex items-center gap-2 transition text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                        className="bg-[#7C3AED] hover:bg-[#6D28D9] text-white rounded-full px-4 py-1.5 flex items-center gap-2 transition text-[11px] font-bold cursor-pointer whitespace-nowrap shadow-xs"
                       >
                         <span>สลับไปมุมมองผู้เข้าร่วมอบรม</span>
                         <ArrowRight className="h-3.5 w-3.5" />
@@ -591,11 +591,11 @@ export default function App() {
                 ) : (
                   <div>
                     {isAdmin && (
-                      <div className="bg-[#071A4B] text-white px-4 sm:px-6 py-2.5 border-b border-white/10 text-xs font-semibold flex flex-wrap justify-between items-center gap-2 z-40 relative">
-                        <span className="text-slate-300">สิทธิ์ผู้ดูแลระบบ: กำลังแสดงมุมมองผู้เข้าร่วมอบรม</span>
+                      <div className="bg-[#F3F0FF] text-[#2E1F47] px-4 sm:px-6 py-2.5 border-b border-[#E9E4F5] text-xs font-semibold flex flex-wrap justify-between items-center gap-2 z-40 relative">
+                        <span className="text-[#4C3575] font-bold">สิทธิ์ผู้ดูแลระบบ: กำลังแสดงมุมมองผู้เข้าร่วมอบรม</span>
                         <button 
                           onClick={() => setSelectedEntrance('admin')}
-                          className="bg-[#F97316] hover:bg-[#EA580C] text-white rounded-full px-4 py-1.5 flex items-center gap-2 transition font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                          className="bg-[#EA580C] hover:bg-[#C2410C] text-white rounded-full px-4 py-1.5 flex items-center gap-2 transition font-bold text-[11px] cursor-pointer whitespace-nowrap shadow-xs"
                         >
                           <span>กลับสู่โหมดแอดมิน (Admin Panel)</span>
                           <ArrowRight className="h-3.5 w-3.5" />
@@ -621,13 +621,13 @@ export default function App() {
         </main>
       )}
 
-      {/* Solid humanized brand footer */}
-      <footer className="py-6 border-t border-[#E2E8F0] bg-white" id="app-footer">
-        <div className="max-w-6xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between text-slate-500 text-xs text-center sm:text-left gap-2">
+      {/* Soft Pastel Brand Footer */}
+      <footer className="py-6 border-t border-[#E9E4F5] bg-white" id="app-footer">
+        <div className="max-w-6xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between text-[#64748B] text-xs text-center sm:text-left gap-2">
           <p id="copyright-text">
-            © 2026 <strong className="text-[#071A4B]">Bangkok University</strong> · สำนักมาตรฐานคุณภาพการศึกษา
+            © 2026 <strong className="text-[#2E1F47]">Bangkok University</strong> · สำนักมาตรฐานคุณภาพการศึกษา
           </p>
-          <div className="flex gap-4 text-slate-400" id="footer-links">
+          <div className="flex gap-4 text-[#64748B]" id="footer-links">
             <span>BU Training Management System</span>
           </div>
         </div>

@@ -22,13 +22,24 @@ export interface Personnel {
   academicDepartment?: string; // Academic Department / ภาควิชา
 }
 
+export interface RegistrationQuestion {
+  id: string;
+  question: string;
+  type: 'text' | 'textarea' | 'select';
+  options?: string[];
+  required: boolean;
+}
+
 export interface Course {
   id: string;
   title: string;
   speaker: string;
-  date: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD (or comma-separated dates)
+  endDate?: string; // Optional YYYY-MM-DD end date
   time: string; // e.g., "09:00 - 12:00"
   location: string;
+  hours?: number;
+  meetingUrl?: string;
   description?: string;
   posterUrl?: string;
   qrOpened: boolean;
@@ -40,12 +51,18 @@ export interface Course {
   createdAt: string; // ISO string
   createdBy: string;
   targetPositions?: string[];
+  targetDepartments?: string[];
   targetPersonnelIds?: string[];
   customSurveyUrl?: string;
   visible?: boolean;
   archived?: boolean;
   restrictToTargets?: boolean;
   customEvaluationConfig?: EvaluationConfig;
+  requirePreQuestions?: boolean;
+  preRegistrationNotice?: string;
+  requireNoticeAck?: boolean;
+  preQuestions?: RegistrationQuestion[];
+  allowDecline?: boolean;
 }
 
 export interface SurveyQuestion {
@@ -77,6 +94,26 @@ export interface Feedback {
   importedAt?: string;
 }
 
+export interface EvaluationResponse {
+  id: string;
+  courseId: string;
+  respondentEmail?: string;
+  respondentName: string;
+  personnelId?: string;
+  department: string;
+  satisfaction: number;
+  recommendation?: number;
+  part2Before?: number;
+  part2After?: number;
+  comments?: string;
+  answers?: Record<string, string | number>;
+  feedback: Feedback;
+  source: 'imported';
+  originalIdentifier?: string;
+  importedAt: string;
+  migratedFromRegId?: string;
+}
+
 export interface Registration {
   id: string; // CourseId_Email
   courseId: string;
@@ -93,6 +130,10 @@ export interface Registration {
   feedback?: Feedback;
   source?: 'organic' | 'imported';
   originalIdentifier?: string;
+  preAnswers?: Record<string, string>;
+  noticeAcknowledged?: boolean;
+  attendanceStatus?: 'attending' | 'declined';
+  declineReason?: string;
 }
 
 export const DEFAULT_EVALUATION_CONFIG: EvaluationConfig = {

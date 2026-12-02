@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
   collection, query, where, getDocs, doc, setDoc, updateDoc, 
   deleteDoc, onSnapshot, writeBatch, documentId 
@@ -11,11 +11,13 @@ import {
   Plus, PlusCircle, Upload, Download, Trash2, Edit, Check, Settings, Mail, 
   Search, Users, Landmark, Target, Award, ArrowRight, ArrowUpDown, ArrowUp, ArrowDown, ToggleLeft, 
   ToggleRight, Calendar, MapPin, Sparkles, Send, Shield, QrCode, Copy, CheckCircle, Clock, FileSpreadsheet,
-  AlertTriangle, Globe, RotateCw, RotateCcw, RefreshCw, Filter, Eye, EyeOff, Archive, Info, UserPlus, X, MessageSquare, Loader2, BookOpen, ChevronDown, ChevronUp
+  AlertTriangle, Globe, RotateCw, RotateCcw, RefreshCw, Filter, Eye, EyeOff, Archive, Info, UserPlus, X, MessageSquare, Loader2, BookOpen, ChevronDown, ChevronUp, Link2, ExternalLink
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType, cleanForFirestore } from '../firebase';
-import { Course, Personnel, Registration, Admin, SurveyQuestion, EvaluationConfig, DEFAULT_EVALUATION_CONFIG, CampaignLog, CourseCampaignTemplate, CampaignRecipientSnapshot } from '../types';
-import { downloadCSV, parsePersonnelCSV, getDisplayCurriculum, decodeCsvBuffer } from '../utils/csv';
+import { Course, Personnel, Registration, Admin, SurveyQuestion, EvaluationConfig, DEFAULT_EVALUATION_CONFIG, CampaignLog, CourseCampaignTemplate, CampaignRecipientSnapshot, EvaluationResponse, RegistrationQuestion } from '../types';
+import { downloadCSV, parsePersonnelCSV, getDisplayCurriculum, decodeCsvBuffer, getCoursePreQuestionHeaders, getRegistrationPreAnswerCells, isAttendingRegistration, getRegistrationAttendanceLabel, getRegistrationDeclineReason } from '../utils/csv';
+import { isImportedDummyParticipant, normalizeEvaluationResponseToUnified, UnifiedEvaluationRecord } from '../utils/participantFilter';
+import { validatePreAnswer, normalizePreAnswerText, validateDeclineReason, DECLINE_REASON_MIN_LENGTH } from '../utils/preAnswerValidation';
 import AppsScriptGuide from './AppsScriptGuide';
 import { EvaluationImportModal, EvaluationImportResult } from './EvaluationImportModal';
 import { sendGasWebhook, GasWebhookResponse } from '../services/webhookService';
@@ -172,19 +174,19 @@ const ImageToHtmlHelper: React.FC<{ onInsert: (html: string) => void }> = ({ onI
   };
 
   return (
-    <div className="bg-[#F5F7FA] border border-[#E2E8F0] p-3.5 rounded-2xl mt-2 font-sans">
+    <div className="bg-[#F5F3FF] border border-[#DDD6FE] p-3.5 rounded-2xl mt-2 font-sans">
       <div className="flex justify-between items-center mb-2">
-        <p className="text-[11px] font-bold text-[#071A4B] flex items-center gap-1.5">
+        <p className="text-[11px] font-bold text-[#2E1F47] flex items-center gap-1.5">
           🖼️ แทรกไฟล์รูปภาพลงในจดหมาย
         </p>
-        <div className="flex bg-white border border-[#E2E8F0] p-0.5 rounded-full text-[10px] font-bold">
+        <div className="flex bg-white border border-[#E9E4F5] p-0.5 rounded-full text-[10px] font-bold">
           <button
             type="button"
             onClick={() => handleModeChange('hd')}
             className={`px-3 py-1 rounded-full transition-all cursor-pointer ${
               mode === 'hd'
-                ? 'bg-[#071A4B] text-white shadow-xs'
-                : 'text-slate-600 hover:text-[#071A4B]'
+                ? 'bg-[#7C3AED] text-white shadow-xs'
+                : 'text-[#4C3575] hover:text-[#2E1F47]'
             }`}
           >
             ✨ คมชัดสูง (HD)
@@ -194,8 +196,8 @@ const ImageToHtmlHelper: React.FC<{ onInsert: (html: string) => void }> = ({ onI
             onClick={() => handleModeChange('standard')}
             className={`px-3 py-1 rounded-full transition-all cursor-pointer ${
               mode === 'standard'
-                ? 'bg-[#071A4B] text-white shadow-xs'
-                : 'text-slate-600 hover:text-[#071A4B]'
+                ? 'bg-[#7C3AED] text-white shadow-xs'
+                : 'text-[#4C3575] hover:text-[#2E1F47]'
             }`}
           >
             มาตรฐาน
@@ -204,8 +206,8 @@ const ImageToHtmlHelper: React.FC<{ onInsert: (html: string) => void }> = ({ onI
       </div>
       
       <div className="flex flex-wrap gap-2 items-center">
-        <label className="cursor-pointer text-[11px] font-bold text-[#071A4B] bg-white border border-[#E2E8F0] hover:border-[#071A4B] px-3.5 py-1.5 rounded-full flex items-center gap-1.5 shadow-xs transition">
-          <Upload className="w-3.5 h-3.5 text-[#071A4B]" />
+        <label className="cursor-pointer text-[11px] font-bold text-[#2E1F47] bg-white border border-[#DDD6FE] hover:border-[#7C3AED] px-3.5 py-1.5 rounded-full flex items-center gap-1.5 shadow-xs transition">
+          <Upload className="w-3.5 h-3.5 text-[#7C3AED]" />
           <span>{loading ? 'กำลังประมวลผล...' : 'เลือกไฟล์รูปภาพในเครื่อง'}</span>
           <input
             type="file"
@@ -218,16 +220,16 @@ const ImageToHtmlHelper: React.FC<{ onInsert: (html: string) => void }> = ({ onI
         
         {imagePreview && (
           <div className="flex items-center gap-2">
-            <div className="w-10 h-10 border border-[#E2E8F0] rounded-xl overflow-hidden bg-white flex items-center justify-center relative group">
+            <div className="w-10 h-10 border border-[#E9E4F5] rounded-xl overflow-hidden bg-white flex items-center justify-center relative group">
               <img src={imagePreview} alt="Preview" className="w-full h-full object-cover" />
-              <div className="absolute inset-0 bg-[#071A4B]/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+              <div className="absolute inset-0 bg-[#2E1F47]/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                 <span className="text-[8px] text-white font-bold">{mode === 'hd' ? 'HD' : 'SD'}</span>
               </div>
             </div>
             <button
               type="button"
               onClick={handleInsert}
-              className="text-[11px] font-bold bg-[#F97316] hover:bg-[#EA580C] text-white px-3.5 py-1.5 rounded-full transition shadow-xs flex items-center gap-1.5 cursor-pointer"
+              className="text-[11px] font-bold bg-[#EA580C] hover:bg-[#C2410C] text-white px-3.5 py-1.5 rounded-full transition shadow-xs flex items-center gap-1.5 cursor-pointer"
             >
               📥 แทรกลงในข้อความเลย!
             </button>
@@ -245,9 +247,9 @@ const ImageToHtmlHelper: React.FC<{ onInsert: (html: string) => void }> = ({ onI
         )}
       </div>
       
-      <div className="text-[10px] text-slate-500 mt-2 leading-relaxed">
+      <div className="text-[10px] text-[#64748B] mt-2 leading-relaxed">
         {mode === 'hd' ? (
-          <p className="text-[#071A4B] font-semibold">💡 กำลังใช้โหมดคมชัดสูงพิเศษ (HD): ย่อกว้างสูงสุด 1200px คุณภาพ 95% เหมาะสำหรับแผนผัง ที่นั่ง ตาราง และอินโฟกราฟิกที่มีตัวหนังสือเล็กๆ ค่ะ</p>
+          <p className="text-[#5B21B6] font-semibold">💡 กำลังใช้โหมดคมชัดสูงพิเศษ (HD): ย่อกว้างสูงสุด 1200px คุณภาพ 95% เหมาะสำหรับแผนผัง ที่นั่ง ตาราง และอินโฟกราฟิกที่มีตัวหนังสือเล็กๆ ค่ะ</p>
         ) : (
           <p>💡 โหมดมาตรฐาน: ย่อกว้างสูงสุด 600px คุณภาพ 75% เหมาะสำหรับรูปภาพทั่วไป บรรยากาศ หรือรูปคนทั่วไปค่ะ</p>
         )}
@@ -545,15 +547,15 @@ export default function AdminPortal({
   const [savingEvalConfig, setSavingEvalConfig] = useState(false);
   const [saveEvalConfigSuccess, setSaveEvalConfigSuccess] = useState(false);
   const [evaluationSubTab, setEvaluationSubTab] = useState<'report' | 'manage'>('report');
-  const [selectedDetailedFeedback, setSelectedDetailedFeedback] = useState<Registration | null>(null);
+  const [selectedDetailedFeedback, setSelectedDetailedFeedback] = useState<UnifiedEvaluationRecord | null>(null);
   const [showEvaluationImportModal, setShowEvaluationImportModal] = useState(false);
   const [evaluationImportBanner, setEvaluationImportBanner] = useState<EvaluationImportResult | null>(null);
 
   // Selected Course ID for "รายชื่อผู้สมัคร" tab
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [showArchivedInDropdown, setShowArchivedInDropdown] = useState<boolean>(false);
-  // Selection filter status for applicants: 'all' or 'checkedIn'
-  const [applicantStatusFilter, setApplicantStatusFilter] = useState<'all' | 'checkedIn'>('all');
+  // Selection filter status for applicants: 'all' | 'attending' | 'checkedIn' | 'declined'
+  const [applicantStatusFilter, setApplicantStatusFilter] = useState<'all' | 'attending' | 'checkedIn' | 'declined'>('all');
   // Search query for the applicants tab
   const [applicantSearchQuery, setApplicantSearchQuery] = useState('');
 
@@ -575,11 +577,13 @@ export default function AdminPortal({
   const [modalEmailSubject, setModalEmailSubject] = useState('');
   const [modalEmailMessage, setModalEmailMessage] = useState('');
 
-  // Checkbox selection state for applicants
+  // Checkbox selection state for applicants & legacy dummy purge
   const [selectedRegIds, setSelectedRegIds] = useState<Record<string, boolean>>({});
   const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [bulkDeleteError, setBulkDeleteError] = useState('');
+  const [showPurgeDummyModal, setShowPurgeDummyModal] = useState(false);
+  const [purgingDummies, setPurgingDummies] = useState(false);
   const [applicantToast, setApplicantToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
@@ -594,6 +598,7 @@ export default function AdminPortal({
   const [personnel, setPersonnel] = useState<Personnel[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [registrations, setRegistrations] = useState<Registration[]>([]);
+  const [evaluationResponses, setEvaluationResponses] = useState<EvaluationResponse[]>([]);
   const [adminsList, setAdminsList] = useState<Admin[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -626,23 +631,40 @@ export default function AdminPortal({
   } | null>(null);
 
   // Forms state
-  const [courseForm, setCourseForm] = useState<Partial<Course>>({
-    title: '', speaker: '', date: '', time: '', location: '', description: '',
+  const createEmptyCourseForm = (): Partial<Course> => ({
+    title: '', speaker: '', date: '', endDate: '', time: '', hours: undefined, location: '', meetingUrl: '', description: '',
     posterUrl: '', qrOpened: false, qrOpenTime: '', qrCloseTime: '',
-    registrationCloseTime: '', registeredCount: 0, targetPositions: [], targetPersonnelIds: [],
-    customSurveyUrl: '', visible: true, maxSeats: undefined, archived: false, restrictToTargets: false
+    registrationCloseTime: '', registeredCount: 0, targetPositions: [], targetDepartments: [], targetPersonnelIds: [],
+    customSurveyUrl: '', visible: true, maxSeats: undefined, archived: false, restrictToTargets: false,
+    requirePreQuestions: false, preRegistrationNotice: '', requireNoticeAck: false, preQuestions: [],
+    allowDecline: false
   });
+  const [courseForm, setCourseForm] = useState<Partial<Course>>(createEmptyCourseForm);
+  const [preQuestionOptionsDraft, setPreQuestionOptionsDraft] = useState<Record<string, string>>({});
   const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
   const [selectedDashboardCourseId, setSelectedDashboardCourseId] = useState<string>('all');
   const [showCourseForm, setShowCourseForm] = useState(false);
   const [courseFilter, setCourseFilter] = useState<'all' | 'active' | 'archived'>('active');
   const [tempDate, setTempDate] = useState('');
+  const [posterUploading, setPosterUploading] = useState(false);
+  const [posterError, setPosterError] = useState('');
+  const [brokenFormPoster, setBrokenFormPoster] = useState(false);
+  const [courseFormError, setCourseFormError] = useState('');
+  const [courseToast, setCourseToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  useEffect(() => {
+    if (!courseToast) return;
+    const timer = setTimeout(() => {
+      setCourseToast(null);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [courseToast]);
 
   // Expanded Course Registrations Manager
   const [expandedCourseId, setExpandedCourseId] = useState<string | null>(null);
   const [activeCourseSubTab, setActiveCourseSubTab] = useState<'qr' | 'attendees' | 'reminder' | 'evaluation'>('attendees');
   const [togglingArchiveId, setTogglingArchiveId] = useState<string | null>(null);
-  const [archivedRosterFilter, setArchivedRosterFilter] = useState<'all' | 'checkedIn' | 'pending'>('all');
+  const [archivedRosterFilter, setArchivedRosterFilter] = useState<'all' | 'attending' | 'checkedIn' | 'pending' | 'declined'>('all');
   const [brokenCoursePosterIds, setBrokenCoursePosterIds] = useState<Record<string, boolean>>({});
   const [courseReminderSubject, setCourseReminderSubject] = useState('');
   const [courseReminderMessage, setCourseReminderMessage] = useState('');
@@ -657,6 +679,10 @@ export default function AdminPortal({
     department: '',
     checkedIn: true
   });
+  const [retroPreAnswers, setRetroPreAnswers] = useState<Record<string, string>>({});
+  const [retroPreTouched, setRetroPreTouched] = useState<Record<string, boolean>>({});
+  const [manualPreAnswers, setManualPreAnswers] = useState<Record<string, string>>({});
+  const [manualPreTouched, setManualPreTouched] = useState<Record<string, boolean>>({});
   const [editingRegistration, setEditingRegistration] = useState<Registration | null>(null);
   const [editRegForm, setEditRegForm] = useState({
     personnelId: '',
@@ -664,8 +690,11 @@ export default function AdminPortal({
     position: '',
     email: '',
     department: '',
-    checkedIn: false
+    checkedIn: false,
+    attendanceStatus: 'attending' as 'attending' | 'declined',
+    declineReason: ''
   });
+  const [editRegPreAnswers, setEditRegPreAnswers] = useState<Record<string, string>>({});
   const [editingAdminState, setEditingAdminState] = useState<Admin | null>(null);
   const [editAdminForm, setEditAdminForm] = useState({
     email: '',
@@ -708,12 +737,20 @@ export default function AdminPortal({
     setCourseForm(prev => ({ ...prev, targetPositions: updated }));
   };
 
+  const handleToggleTargetDepartment = (dept: string) => {
+    const current = courseForm.targetDepartments || [];
+    const updated = current.includes(dept)
+      ? current.filter(d => d !== dept)
+      : [...current, dept];
+    setCourseForm(prev => ({ ...prev, targetDepartments: updated }));
+  };
+
   const handleAddCustomTargetPosition = () => {
     if (!customTargetPosition.trim()) return;
     const pos = customTargetPosition.trim();
     const current = courseForm.targetPositions || [];
     if (current.includes(pos)) {
-      alert('ตำแหน่งนี้รวมอยู่ในกลุ่มเป้าหมายแล้ว');
+      setCourseFormError('ตำแหน่งนี้รวมอยู่ในกลุ่มเป้าหมายแล้ว');
       return;
     }
     setCourseForm(prev => ({ ...prev, targetPositions: [...current, pos] }));
@@ -725,7 +762,7 @@ export default function AdminPortal({
   const handleAddTargetPersonnel = (id: string) => {
     const current = courseForm.targetPersonnelIds || [];
     if (current.includes(id)) {
-      alert('บุคลากรรายนี้รวมอยู่ในผู้มีสิทธิ์เป้าหมายแล้ว');
+      setCourseFormError('บุคลากรรายนี้รวมอยู่ในผู้มีสิทธิ์เป้าหมายแล้ว');
       return;
     }
     setCourseForm(prev => ({ ...prev, targetPersonnelIds: [...current, id] }));
@@ -741,42 +778,103 @@ export default function AdminPortal({
     const file = e.target.files?.[0];
     if (!file) return;
     processImageFile(file);
+    e.target.value = '';
   };
 
   const processImageFile = (file: File) => {
+    setPosterError('');
     if (!file.type.startsWith('image/')) {
-      alert('กรุณาอัปโหลดเฉพาะไฟล์รูปภาพ (JPG, PNG) เทันนั้น');
+      const msg = 'กรุณาอัปโหลดเฉพาะไฟล์รูปภาพ (JPG, PNG, WebP) เท่านั้น';
+      setPosterError(msg);
+      setCourseToast({ type: 'error', message: msg });
       return;
     }
+
+    setPosterUploading(true);
+    setBrokenFormPoster(false);
+
     const reader = new FileReader();
+    reader.onerror = () => {
+      setPosterUploading(false);
+      const msg = 'ไม่สามารถอ่านไฟล์รูปภาพที่เลือกได้ กรุณาลองใหม่อีกครั้ง';
+      setPosterError(msg);
+      setCourseToast({ type: 'error', message: msg });
+    };
     reader.onload = (event) => {
       const img = new Image();
+      img.onerror = () => {
+        setPosterUploading(false);
+        const msg = 'ไฟล์รูปภาพไม่ถูกต้องหรือไม่รองรับการแสดงผล';
+        setPosterError(msg);
+        setCourseToast({ type: 'error', message: msg });
+      };
       img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 500; // Optimal for compression & high quality
-        const MAX_HEIGHT = 700;
-        let width = img.width;
-        let height = img.height;
+        try {
+          const canvas = document.createElement('canvas');
+          const MAX_WIDTH = 800;
+          let width = img.width;
+          let height = img.height;
 
-        if (width > height) {
           if (width > MAX_WIDTH) {
-            height *= MAX_WIDTH / width;
+            height = Math.round(height * (MAX_WIDTH / width));
             width = MAX_WIDTH;
           }
-        } else {
-          if (height > MAX_HEIGHT) {
-            width *= MAX_HEIGHT / height;
-            height = MAX_HEIGHT;
-          }
-        }
 
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            setPosterUploading(false);
+            setPosterError('เบราว์เซอร์ไม่รองรับการประมวลผลรูปภาพ');
+            return;
+          }
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
           ctx.drawImage(img, 0, 0, width, height);
-          const compressedBase64 = canvas.toDataURL('image/jpeg', 0.7); // Compress to JPGE 70%
-          setCourseForm(prev => ({ ...prev, posterUrl: compressedBase64 }));
+
+          const MAX_BASE64_CHARS = 250 * 1024;
+          let compressedBase64 = '';
+          for (const mime of ['image/jpeg', 'image/webp'] as const) {
+            for (let q = 0.8; q >= 0.3; q = Math.round((q - 0.1) * 10) / 10) {
+              const candidate = canvas.toDataURL(mime, q);
+              compressedBase64 = candidate;
+              if (candidate.length <= MAX_BASE64_CHARS) {
+                break;
+              }
+            }
+            if (compressedBase64.length <= MAX_BASE64_CHARS) {
+              break;
+            }
+          }
+
+          if (compressedBase64.length > MAX_BASE64_CHARS) {
+            // Final scale-down pass to guarantee < 250KB on Spark Plan Firestore
+            const scaleRatio = Math.sqrt(MAX_BASE64_CHARS / compressedBase64.length) * 0.9;
+            canvas.width = Math.max(320, Math.round(width * scaleRatio));
+            canvas.height = Math.max(200, Math.round(height * scaleRatio));
+            const smallCtx = canvas.getContext('2d');
+            if (smallCtx) {
+              smallCtx.fillStyle = '#FFFFFF';
+              smallCtx.fillRect(0, 0, canvas.width, canvas.height);
+              smallCtx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              compressedBase64 = canvas.toDataURL('image/jpeg', 0.65);
+            }
+          }
+
+          if (compressedBase64.length > MAX_BASE64_CHARS) {
+            const msg = 'รูปภาพมีขนาดใหญ่เกิน 250KB หลังบีบอัด กรุณาเลือกไฟล์ขนาดเล็กลงหรือใช้ลิงก์ URL แทน';
+            setPosterError(msg);
+            setCourseToast({ type: 'error', message: msg });
+          } else {
+            setCourseForm(prev => ({ ...prev, posterUrl: compressedBase64 }));
+            setCourseToast({ type: 'success', message: 'อัปโหลดและบีบอัดโปสเตอร์หลักสูตรเรียบร้อยแล้ว' });
+          }
+        } catch (err) {
+          console.error('Poster compression failed:', err);
+          setPosterError('เกิดข้อผิดพลาดระหว่างบีบอัดรูปภาพ');
+        } finally {
+          setPosterUploading(false);
         }
       };
       img.src = event.target?.result as string;
@@ -1058,6 +1156,177 @@ export default function AdminPortal({
     }, (err) => handleFirestoreError(err, OperationType.GET, 'registrations'));
     return unsub;
   }, []);
+
+  // Load evaluation_responses (decoupled evaluation analytics collection)
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, 'evaluation_responses'), (snap) => {
+      const list: EvaluationResponse[] = [];
+      snap.forEach(doc => {
+        list.push({ id: doc.id, ...doc.data() } as EvaluationResponse);
+      });
+      setEvaluationResponses(list);
+    }, (err) => {
+      console.warn('evaluation_responses listener warning:', err);
+    });
+    return unsub;
+  }, []);
+
+  // Genuine registrations (always excluding synthetic IMP-* / ผู้ประเมินนำเข้า records)
+  const genuineRegistrations = useMemo(
+    () => registrations.filter(r => !isImportedDummyParticipant(r)),
+    [registrations]
+  );
+
+  // Residual dummy records left in registrations from legacy imports
+  const legacyDummyRegistrations = useMemo(
+    () => registrations.filter(r => isImportedDummyParticipant(r)),
+    [registrations]
+  );
+
+  // Unified evaluation responses (real participant feedback + evaluation_responses + unmigrated legacy dummies)
+  const unifiedEvaluations = useMemo<UnifiedEvaluationRecord[]>(() => {
+    const migratedIds = new Set(
+      evaluationResponses
+        .map(ev => ev.migratedFromRegId)
+        .filter((v): v is string => Boolean(v))
+    );
+
+    const regEvalRecords: UnifiedEvaluationRecord[] = [];
+    registrations.forEach(r => {
+      if (!r.feedback) return;
+      const isLegacy =
+        isImportedDummyParticipant(r) ||
+        r.source === 'imported' ||
+        r.feedback.source === 'imported';
+      regEvalRecords.push({
+        id: r.id,
+        courseId: r.courseId,
+        personnelId: r.personnelId || '-',
+        name: r.name || '-',
+        email: r.email || '',
+        department: r.department || '-',
+        source: isLegacy ? 'imported' : 'organic',
+        origin: isLegacy ? 'legacy_dummy' : 'registration',
+        feedback: r.feedback,
+      });
+    });
+
+    const importedRecords = evaluationResponses.map(normalizeEvaluationResponseToUnified);
+    return [...regEvalRecords, ...importedRecords];
+  }, [registrations, evaluationResponses]);
+
+  // Unique departments from personnel directory for target audience filtering
+  const departmentOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    personnel.forEach(p => {
+      const dept = (p.department || '').trim();
+      if (!dept || dept === '-') return;
+      counts.set(dept, (counts.get(dept) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .map(([department, count]) => ({ name: department, department, count }))
+      .sort((a, b) => a.department.localeCompare(b.department, 'th'));
+  }, [personnel]);
+
+  // Batch purge handler for residual IMP-* / ผู้ประเมินนำเข้า dummy registrations
+  const handlePurgeLegacyDummyRegistrations = async () => {
+    const dummies = [...legacyDummyRegistrations];
+    if (dummies.length === 0) {
+      setShowPurgeDummyModal(false);
+      return;
+    }
+
+    setPurgingDummies(true);
+    try {
+      const migratedSet = new Set(
+        evaluationResponses
+          .map(ev => ev.migratedFromRegId)
+          .filter((v): v is string => Boolean(v))
+      );
+
+      type BatchOp =
+        | { type: 'setEval'; id: string; payload: EvaluationResponse }
+        | { type: 'deleteReg'; id: string };
+
+      const ops: BatchOp[] = [];
+      const affectedCourseIds = new Set<string>();
+
+      for (const dummy of dummies) {
+        if (dummy.courseId) {
+          affectedCourseIds.add(dummy.courseId);
+        }
+        if (dummy.feedback && !migratedSet.has(dummy.id)) {
+          const migratedId = `eval_mig_${dummy.id}`;
+          const respondentName =
+            dummy.name?.replace(/^ผู้ประเมินนำเข้า/g, 'ผู้ตอบแบบประเมิน') || 'ผู้ตอบแบบประเมินย้อนหลัง';
+          const evalPayload: EvaluationResponse = cleanForFirestore({
+            id: migratedId,
+            courseId: dummy.courseId,
+            respondentName,
+            respondentEmail: dummy.email || '',
+            personnelId: dummy.personnelId || '',
+            department: dummy.feedback.affiliation || dummy.department || 'ไม่ระบุสังกัด',
+            satisfaction: dummy.feedback.satisfaction ?? 5,
+            recommendation: dummy.feedback.recommendation,
+            part2Before: dummy.feedback.part2Before,
+            part2After: dummy.feedback.part2After,
+            comments: dummy.feedback.comments,
+            answers: dummy.feedback.answers,
+            importedAt: dummy.registeredAt || new Date().toISOString(),
+            source: 'imported',
+            migratedFromRegId: dummy.id,
+            feedback: {
+              ...dummy.feedback,
+              source: 'imported',
+            },
+          });
+          ops.push({ type: 'setEval', id: migratedId, payload: evalPayload });
+        }
+        ops.push({ type: 'deleteReg', id: dummy.id });
+      }
+
+      const CHUNK_SIZE = 450;
+      for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+        const chunk = ops.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const op of chunk) {
+          if (op.type === 'setEval') {
+            batch.set(doc(db, 'evaluation_responses', op.id), op.payload);
+          } else {
+            batch.delete(doc(db, 'registrations', op.id));
+          }
+        }
+        await batch.commit();
+      }
+
+      // Recalculate registeredCount cleanly for all affected courses
+      const courseIdList = Array.from(affectedCourseIds).filter(cid => courses.some(c => c.id === cid));
+      for (let i = 0; i < courseIdList.length; i += CHUNK_SIZE) {
+        const chunk = courseIdList.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach(courseId => {
+          const genuineCount = genuineRegistrations.filter(r => r.courseId === courseId && isAttendingRegistration(r)).length;
+          batch.update(doc(db, 'courses', courseId), { registeredCount: genuineCount });
+        });
+        await batch.commit();
+      }
+
+      setSelectedRegIds({});
+      setShowPurgeDummyModal(false);
+      setApplicantToast({
+        type: 'success',
+        message: `ล้างข้อมูลตกค้างสำเร็จ ${dummies.length} รายการ`
+      });
+    } catch (err) {
+      console.error('Failed to purge legacy dummy registrations:', err);
+      setApplicantToast({
+        type: 'error',
+        message: 'เกิดข้อผิดพลาดในการล้างข้อมูลตกค้าง: ' + (err instanceof Error ? err.message : String(err))
+      });
+    } finally {
+      setPurgingDummies(false);
+    }
+  };
 
   // Load campaign logs
   useEffect(() => {
@@ -1477,8 +1746,8 @@ export default function AdminPortal({
       return;
     }
 
-    // Grab registration footprint
-    const personRegs = registrations.filter(r => r.email === matchedPerson.email);
+    // Grab registration footprint (exclude legacy synthetic IMP-* dummy entries)
+    const personRegs = genuineRegistrations.filter(r => r.email === matchedPerson.email);
     const history = personRegs.map(r => {
       const course = courses.find(c => c.id === r.courseId) || {
         id: r.courseId,
@@ -1499,17 +1768,129 @@ export default function AdminPortal({
   // Create or Update Course
   const handleSaveCourse = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!courseForm.title || !courseForm.speaker || !courseForm.date || !courseForm.time || !courseForm.location) {
-      alert('กรุณากรอกข้อมูลภาคบังคับให้ครบถ้วน');
+    setCourseFormError('');
+
+    if (!courseForm.title?.trim() || !courseForm.speaker?.trim() || !courseForm.date?.trim() || !courseForm.time?.trim() || !courseForm.location?.trim()) {
+      const msg = 'กรุณากรอกข้อมูลภาคบังคับ (ชื่อหลักสูตร วิทยากร วันที่ เวลา และสถานที่) ให้ครบถ้วน';
+      setCourseFormError(msg);
+      setCourseToast({ type: 'error', message: msg });
       return;
+    }
+
+    const parsedHours =
+      courseForm.hours !== undefined && String(courseForm.hours).trim() !== ''
+        ? Number(courseForm.hours)
+        : undefined;
+    if (parsedHours !== undefined && (!Number.isFinite(parsedHours) || parsedHours < 0)) {
+      const msg = 'จำนวนชั่วโมงอบรมต้องเป็นตัวเลขที่ไม่ติดลบ (>= 0)';
+      setCourseFormError(msg);
+      setCourseToast({ type: 'error', message: msg });
+      return;
+    }
+
+    const trimmedMeetingUrl = (courseForm.meetingUrl || '').trim();
+    if (trimmedMeetingUrl && !/^https?:\/\//i.test(trimmedMeetingUrl)) {
+      const msg = 'ลิงก์ประชุมออนไลน์ต้องขึ้นต้นด้วย http:// หรือ https:// เท่านั้น';
+      setCourseFormError(msg);
+      setCourseToast({ type: 'error', message: msg });
+      return;
+    }
+
+    const trimmedEndDate = (courseForm.endDate || '').trim();
+    const startDateTrimmed = (courseForm.date || '').trim();
+    if (trimmedEndDate && /^\d{4}-\d{2}-\d{2}$/.test(startDateTrimmed) && trimmedEndDate < startDateTrimmed) {
+      const msg = 'วันที่สิ้นสุดการอบรมต้องไม่น้อยกว่าวันที่เริ่มต้นการอบรม';
+      setCourseFormError(msg);
+      setCourseToast({ type: 'error', message: msg });
+      return;
+    }
+
+    const rawPreQuestions = courseForm.preQuestions || [];
+    const sanitizedPreQuestions: RegistrationQuestion[] = [];
+    if (courseForm.requirePreQuestions) {
+      for (let i = 0; i < rawPreQuestions.length; i++) {
+        const q = rawPreQuestions[i];
+        const qText = (q.question || '').trim();
+        if (!qText) {
+          const msg = `กรุณากรอกข้อความคำถามก่อนลงทะเบียนข้อที่ ${i + 1} ให้ครบถ้วน`;
+          setCourseFormError(msg);
+          setCourseToast({ type: 'error', message: msg });
+          return;
+        }
+        if (q.type === 'select') {
+          const rawOptStr = preQuestionOptionsDraft[q.id] ?? (q.options || []).join(', ');
+          const parsedOpts = rawOptStr.split(',').map(s => s.trim()).filter(Boolean);
+          if (parsedOpts.length === 0) {
+            const msg = `กรุณาระบุตัวเลือกอย่างน้อย 1 รายการสำหรับคำถามแบบตัวเลือกข้อที่ ${i + 1}`;
+            setCourseFormError(msg);
+            setCourseToast({ type: 'error', message: msg });
+            return;
+          }
+          sanitizedPreQuestions.push({
+            id: q.id,
+            question: qText,
+            type: 'select',
+            options: parsedOpts,
+            required: Boolean(q.required),
+          });
+        } else {
+          sanitizedPreQuestions.push({
+            id: q.id,
+            question: qText,
+            type: q.type === 'textarea' ? 'textarea' : 'text',
+            required: Boolean(q.required),
+          });
+        }
+      }
+    } else {
+      rawPreQuestions.forEach((q) => {
+        const qText = (q.question || '').trim();
+        if (!qText) return;
+        if (q.type === 'select') {
+          const rawOptStr = preQuestionOptionsDraft[q.id] ?? (q.options || []).join(', ');
+          const parsedOpts = rawOptStr.split(',').map(s => s.trim()).filter(Boolean);
+          sanitizedPreQuestions.push({
+            id: q.id,
+            question: qText,
+            type: 'select',
+            options: parsedOpts,
+            required: Boolean(q.required),
+          });
+        } else {
+          sanitizedPreQuestions.push({
+            id: q.id,
+            question: qText,
+            type: q.type === 'textarea' ? 'textarea' : 'text',
+            required: Boolean(q.required),
+          });
+        }
+      });
     }
 
     const courseId = editingCourseId || 'COURSE-' + Date.now();
     const data: Course = {
       ...(courseForm as Course),
       id: courseId,
+      title: courseForm.title.trim(),
+      speaker: courseForm.speaker.trim(),
+      date: startDateTrimmed,
+      endDate: trimmedEndDate || undefined,
+      time: courseForm.time.trim(),
+      hours: parsedHours,
+      location: courseForm.location.trim(),
+      meetingUrl: trimmedMeetingUrl || undefined,
+      description: (courseForm.description || '').trim(),
+      targetPositions: courseForm.targetPositions || [],
+      targetDepartments: courseForm.targetDepartments || [],
+      targetPersonnelIds: courseForm.targetPersonnelIds || [],
       qrOpened: courseForm.qrOpened ?? false,
       visible: courseForm.visible !== false,
+      archived: Boolean(courseForm.archived),
+      requirePreQuestions: Boolean(courseForm.requirePreQuestions),
+      preRegistrationNotice: (courseForm.preRegistrationNotice || '').trim(),
+      requireNoticeAck: Boolean(courseForm.requireNoticeAck),
+      preQuestions: sanitizedPreQuestions,
+      allowDecline: Boolean(courseForm.allowDecline),
       createdAt: courseForm.createdAt || new Date().toISOString(),
       createdBy: courseForm.createdBy || userEmail,
       maxSeats: courseForm.maxSeats ? Number(courseForm.maxSeats) : undefined
@@ -1519,24 +1900,108 @@ export default function AdminPortal({
 
     try {
       await setDoc(doc(db, 'courses', courseId), cleanedCourseData);
-      alert(editingCourseId ? 'อัปเดตหลักสูตรเรียบร้อยแล้ว' : 'สร้างหลักสูตรอบรมใหม่สำเร็จเรียบร้อย');
-      setCourseForm({
-        title: '', speaker: '', date: '', time: '', location: '', description: '',
-        posterUrl: '', qrOpened: false, qrOpenTime: '', qrCloseTime: '',
-        registrationCloseTime: '', registeredCount: 0, targetPositions: [], targetPersonnelIds: [],
-        customSurveyUrl: '', visible: true, maxSeats: undefined, archived: false, restrictToTargets: false
+      setCourseToast({
+        type: 'success',
+        message: editingCourseId ? 'อัปเดตหลักสูตรเรียบร้อยแล้ว' : 'สร้างหลักสูตรอบรมใหม่สำเร็จเรียบร้อย'
       });
+      setCourseForm(createEmptyCourseForm());
+      setPreQuestionOptionsDraft({});
       setEditingCourseId(null);
       setShowCourseForm(false);
+      setBrokenFormPoster(false);
+      setPosterError('');
+      setCourseFormError('');
     } catch (err) {
       console.error(err);
-      alert('บันทึกกิจกรรมอบรมล้มเหลวตามความปลอดภัยระบบ');
+      const msg = 'บันทึกกิจกรรมอบรมล้มเหลวตามความปลอดภัยระบบ';
+      setCourseFormError(msg);
+      setCourseToast({ type: 'error', message: msg });
     }
   };
 
   const handleEditCourse = (course: Course) => {
-    setCourseForm(course);
+    const clonedPreQuestions: RegistrationQuestion[] = (course.preQuestions || []).map(q => ({
+      ...q,
+      ...(q.options ? { options: [...q.options] } : {})
+    }));
+    const draftMap: Record<string, string> = {};
+    clonedPreQuestions.forEach(q => {
+      if (q.type === 'select') {
+        draftMap[q.id] = (q.options || []).join(', ');
+      }
+    });
+    setPreQuestionOptionsDraft(draftMap);
+    setCourseForm({
+      ...createEmptyCourseForm(),
+      ...course,
+      targetPositions: [...(course.targetPositions || [])],
+      targetDepartments: [...(course.targetDepartments || [])],
+      targetPersonnelIds: [...(course.targetPersonnelIds || [])],
+      requirePreQuestions: Boolean(course.requirePreQuestions),
+      preRegistrationNotice: course.preRegistrationNotice || '',
+      requireNoticeAck: Boolean(course.requireNoticeAck),
+      preQuestions: clonedPreQuestions,
+      allowDecline: Boolean(course.allowDecline),
+    });
     setEditingCourseId(course.id);
+    setBrokenFormPoster(false);
+    setPosterError('');
+    setCourseFormError('');
+    setShowCourseForm(true);
+  };
+
+  const handleDuplicateCourse = (course: Course) => {
+    const ts = Date.now();
+    const clonedPreQuestions: RegistrationQuestion[] = (course.preQuestions || []).map((q, idx) => ({
+      ...q,
+      id: `preq_${ts}_${idx}`,
+      ...(q.options ? { options: [...q.options] } : {})
+    }));
+    const draftMap: Record<string, string> = {};
+    clonedPreQuestions.forEach(q => {
+      if (q.type === 'select') {
+        draftMap[q.id] = (q.options || []).join(', ');
+      }
+    });
+    setPreQuestionOptionsDraft(draftMap);
+    setCourseForm({
+      ...createEmptyCourseForm(),
+      title: `${course.title} (สำเนา)`,
+      speaker: course.speaker || '',
+      description: course.description || '',
+      hours: course.hours,
+      date: course.date || '',
+      endDate: course.endDate || '',
+      time: course.time || '',
+      location: course.location || '',
+      meetingUrl: course.meetingUrl || '',
+      posterUrl: course.posterUrl || '',
+      targetPositions: [...(course.targetPositions || [])],
+      targetDepartments: [...(course.targetDepartments || [])],
+      targetPersonnelIds: [...(course.targetPersonnelIds || [])],
+      restrictToTargets: Boolean(course.restrictToTargets),
+      visible: course.visible !== false,
+      maxSeats: course.maxSeats,
+      registrationCloseTime: course.registrationCloseTime || '',
+      customSurveyUrl: course.customSurveyUrl || '',
+      requirePreQuestions: Boolean(course.requirePreQuestions),
+      preRegistrationNotice: course.preRegistrationNotice || '',
+      requireNoticeAck: Boolean(course.requireNoticeAck),
+      preQuestions: clonedPreQuestions,
+      allowDecline: Boolean(course.allowDecline),
+      archived: false,
+      registeredCount: 0,
+      qrOpened: false,
+      qrOpenTime: '',
+      qrCloseTime: '',
+      id: undefined,
+      createdAt: undefined,
+      createdBy: undefined,
+    });
+    setEditingCourseId(null);
+    setBrokenFormPoster(false);
+    setPosterError('');
+    setCourseFormError('');
     setShowCourseForm(true);
   };
 
@@ -1610,11 +2075,36 @@ export default function AdminPortal({
 
     const regId = `${course.id}_${retroForm.email.toLowerCase().replace(/\./g, '_')}`;
     
-    // Check if duplicate
-    const isAlreadyReg = registrations.some(r => r.courseId === course.id && r.email.toLowerCase() === retroForm.email.toLowerCase());
+    // Check if duplicate (already attending)
+    const isAlreadyReg = genuineRegistrations.some(
+      r => r.courseId === course.id && r.email.toLowerCase() === retroForm.email.toLowerCase() && isAttendingRegistration(r)
+    );
     if (isAlreadyReg) {
       alert('บุคลากรท่านนี้ได้ถูกเพิ่มหรือลงทะเบียนในกิจกรรมการอบรมนี้เรียบร้อยแล้ว');
       return;
+    }
+
+    const sanitizedRetroAnswers: Record<string, string> = {};
+    if (course.requirePreQuestions && course.preQuestions && course.preQuestions.length > 0) {
+      for (const q of course.preQuestions) {
+        const rawVal = retroPreAnswers[q.id] || '';
+        const val = rawVal.trim();
+        if (q.required) {
+          if (q.type === 'text' || q.type === 'textarea') {
+            const check = validatePreAnswer(rawVal);
+            if (!check.isValid) {
+              alert(`คำถาม "${q.question}": ${check.error}`);
+              return;
+            }
+          } else if (!val) {
+            alert(`กรุณาเลือกคำตอบสำหรับคำถามบังคับ: "${q.question}"`);
+            return;
+          }
+        }
+        if (val) {
+          sanitizedRetroAnswers[q.id] = val;
+        }
+      }
     }
 
     const newReg: Registration = {
@@ -1626,18 +2116,23 @@ export default function AdminPortal({
       department: retroForm.department,
       registeredAt: new Date().toISOString(),
       checkedIn: retroForm.checkedIn,
-      checkedInAt: retroForm.checkedIn ? new Date().toISOString() : null
+      checkedInAt: retroForm.checkedIn ? new Date().toISOString() : null,
+      attendanceStatus: 'attending',
+      ...(Object.keys(sanitizedRetroAnswers).length > 0 ? { preAnswers: sanitizedRetroAnswers } : {}),
+      ...(course.requirePreQuestions && course.requireNoticeAck ? { noticeAcknowledged: true } : {})
     };
 
     try {
       await setDoc(doc(db, 'registrations', regId), newReg);
-      // Increment registeredCount
-      const newCount = (course.registeredCount || 0) + 1;
+      // Increment registeredCount using genuine attending registrations count
+      const newCount = genuineRegistrations.filter(r => r.courseId === course.id && r.id !== regId && isAttendingRegistration(r)).length + 1;
       await updateDoc(doc(db, 'courses', course.id), {
         registeredCount: newCount
       });
       alert(`บันทึกช้อมูลผู้เข้าอบรมย้อนหลังเรียบร้อยสำหรับ ${retroForm.name} 🎉`);
       setRetroForm({ personnelId: '', name: '', email: '', department: '', checkedIn: true });
+      setRetroPreAnswers({});
+      setRetroPreTouched({});
     } catch (err) {
       console.error(err);
       alert('เกิดข้อผิดพลาดในการบันทึกข้อมูลย้อนหลัง: ' + (err instanceof Error ? err.message : String(err)));
@@ -1665,8 +2160,8 @@ export default function AdminPortal({
       return;
     }
     const selCourse = courses.find(c => c.id === selectedCourseId);
-    const matched = registrations
-      .filter(r => r.courseId === selectedCourseId && r.checkedIn)
+    const matched = genuineRegistrations
+      .filter(r => r.courseId === selectedCourseId && r.checkedIn && isAttendingRegistration(r))
       .sort((a, b) => {
         const timeA = a.registeredAt ? new Date(a.registeredAt).getTime() : 0;
         const timeB = b.registeredAt ? new Date(b.registeredAt).getTime() : 0;
@@ -1676,7 +2171,10 @@ export default function AdminPortal({
       alert('ยังไม่มีรายชื่อผู้เข้าอบรมจริงและผ่านเกณฑ์เช็คอินในวิชานี้ค่ะ');
       return;
     }
-    const headers = ['ลำดับ', 'รหัสพนักงาน', 'ชื่อ-นามสกุล', 'ตำแหน่ง', 'สังกัด/ฝ่าย', 'อีเมล', 'สถานะการเช็คอิน', 'วันเวลาสแกนเข้ารูปแบบ'];
+    const headers = [
+      'ลำดับ', 'รหัสพนักงาน', 'ชื่อ-นามสกุล', 'ตำแหน่ง', 'สังกัด/ฝ่าย', 'อีเมล', 'สถานะการเช็คอิน', 'วันเวลาสแกนเข้ารูปแบบ',
+      ...getCoursePreQuestionHeaders(selCourse)
+    ];
     const rows = matched.map((m, idx) => {
       const p = personnel.find(x => (m.personnelId && x.id === m.personnelId) || (m.email && x.email && x.email.toLowerCase() === m.email.toLowerCase()));
       const pos = p?.position || m.position || '-';
@@ -1688,21 +2186,22 @@ export default function AdminPortal({
         m.department,
         m.email,
         'เช็คอินแล้ว (อบรมเสร็จสิ้น)',
-        m.checkedInAt ? new Date(m.checkedInAt).toLocaleString('th-TH') : '-'
+        m.checkedInAt ? new Date(m.checkedInAt).toLocaleString('th-TH') : '-',
+        ...getRegistrationPreAnswerCells(m, selCourse)
       ];
     });
     downloadCSV(`รายชื่อผู้มาอบรมจริง_${selCourse?.title || 'หลักสูตร'}.csv`, headers, rows);
   };
 
-  // Download registrations feedback results
+  // Download unified evaluation responses results
   const handleDownloadEvaluations = () => {
     if (!selectedCourseId) {
       alert('กรุณาเลือกหลักสูตรที่ต้องการดาวน์โหลดรายงานผลประเมินค่ะ');
       return;
     }
     const selCourse = courses.find(c => c.id === selectedCourseId);
-    const matched = registrations
-      .filter(r => r.courseId === selectedCourseId && r.feedback)
+    const matched = unifiedEvaluations
+      .filter(ev => ev.courseId === selectedCourseId)
       .sort((a, b) => {
         const timeA = a.registeredAt ? new Date(a.registeredAt).getTime() : 0;
         const timeB = b.registeredAt ? new Date(b.registeredAt).getTime() : 0;
@@ -1818,11 +2317,36 @@ export default function AdminPortal({
 
     const regId = `${selectedCourseId}_${cleanEmail.replace(/\./g, '_')}`;
 
-    // check if already registered
-    const isAlreadyReg = registrations.some(r => r.courseId === selectedCourseId && r.email.toLowerCase() === cleanEmail);
+    // check if already attending
+    const isAlreadyReg = genuineRegistrations.some(
+      r => r.courseId === selectedCourseId && r.email.toLowerCase() === cleanEmail && isAttendingRegistration(r)
+    );
     if (isAlreadyReg) {
       setManualRegisterError('บุคลากรท่านนี้ได้ลงทะเบียนในคอร์สนี้แล้ว');
       return;
+    }
+
+    const sanitizedManualAnswers: Record<string, string> = {};
+    if (selCourse.requirePreQuestions && selCourse.preQuestions && selCourse.preQuestions.length > 0) {
+      for (const q of selCourse.preQuestions) {
+        const rawVal = manualPreAnswers[q.id] || '';
+        const val = rawVal.trim();
+        if (q.required) {
+          if (q.type === 'text' || q.type === 'textarea') {
+            const check = validatePreAnswer(rawVal);
+            if (!check.isValid) {
+              setManualRegisterError(`คำถาม "${q.question}": ${check.error}`);
+              return;
+            }
+          } else if (!val) {
+            setManualRegisterError(`กรุณาเลือกคำตอบสำหรับคำถามบังคับ: "${q.question}"`);
+            return;
+          }
+        }
+        if (val) {
+          sanitizedManualAnswers[q.id] = val;
+        }
+      }
     }
 
     setManualRegisterSubmitting(true);
@@ -1836,14 +2360,17 @@ export default function AdminPortal({
         name: name.trim(),
         department: department.trim(),
         registeredAt: new Date().toISOString(),
-        checkedIn: false
+        checkedIn: false,
+        attendanceStatus: 'attending',
+        ...(Object.keys(sanitizedManualAnswers).length > 0 ? { preAnswers: sanitizedManualAnswers } : {}),
+        ...(selCourse.requirePreQuestions && selCourse.requireNoticeAck ? { noticeAcknowledged: true } : {})
       };
 
       // save to firestore
       await setDoc(doc(db, 'registrations', regId), newReg);
 
-      // increment registeredCount on course
-      const newCount = (selCourse.registeredCount || 0) + 1;
+      // increment registeredCount on course based on genuine attending registrations
+      const newCount = genuineRegistrations.filter(r => r.courseId === selectedCourseId && r.id !== regId && isAttendingRegistration(r)).length + 1;
       await updateDoc(doc(db, 'courses', selectedCourseId), {
         registeredCount: newCount
       });
@@ -1918,6 +2445,8 @@ export default function AdminPortal({
 
       // Reset Form & Close Modal
       setManualRegisterForm({ personnelId: '', name: '', email: '', department: '' });
+      setManualPreAnswers({});
+      setManualPreTouched({});
       setShowManualRegisterModal(false);
     } catch (err) {
       console.error(err);
@@ -2285,8 +2814,8 @@ export default function AdminPortal({
       async () => {
         try {
           await deleteDoc(doc(db, 'registrations', reg.id));
-          // Decrement registeredCount
-          const newCount = Math.max(0, (course.registeredCount || 0) - 1);
+          // Recalculate genuine attending registeredCount
+          const newCount = Math.max(0, genuineRegistrations.filter(r => r.courseId === course.id && r.id !== reg.id && isAttendingRegistration(r)).length);
           await updateDoc(doc(db, 'courses', course.id), {
             registeredCount: newCount
           });
@@ -2308,8 +2837,11 @@ export default function AdminPortal({
       position: reg.position || p?.position || '',
       email: reg.email || '',
       department: reg.department || '',
-      checkedIn: reg.checkedIn || false
+      checkedIn: reg.checkedIn || false,
+      attendanceStatus: reg.attendanceStatus === 'declined' ? 'declined' : 'attending',
+      declineReason: reg.declineReason || ''
     });
+    setEditRegPreAnswers(reg.preAnswers ? { ...reg.preAnswers } : {});
   };
 
   const handleSaveRegistrationEdit = async () => {
@@ -2324,14 +2856,33 @@ export default function AdminPortal({
       return;
     }
 
+    const nextStatus: 'attending' | 'declined' = editRegForm.attendanceStatus === 'declined' ? 'declined' : 'attending';
+    if (nextStatus === 'declined') {
+      const reasonCheck = validateDeclineReason(editRegForm.declineReason);
+      if (!reasonCheck.isValid) {
+        alert(reasonCheck.error || 'กรุณาระบุเหตุผลที่ไม่สามารถเข้าร่วมอบรมให้ครบถ้วน');
+        return;
+      }
+    }
+
     const oldEmail = editingRegistration.email.toLowerCase().trim();
     const newEmail = editRegForm.email.toLowerCase().trim();
     const newRegId = `${editingRegistration.courseId}_${newEmail.replace(/\./g, '_')}`;
 
+    const sanitizedEditPreAnswers: Record<string, string> = {};
+    Object.entries(editRegPreAnswers).forEach(([k, v]) => {
+      if (typeof v === 'string' && v.trim() !== '') {
+        sanitizedEditPreAnswers[k] = v.trim();
+      }
+    });
+
+    const effectiveCheckedIn = nextStatus === 'declined' ? false : editRegForm.checkedIn;
+    const cleanedDeclineReason = nextStatus === 'declined' ? normalizePreAnswerText(editRegForm.declineReason) : undefined;
+
     try {
       if (oldEmail !== newEmail) {
         // Check if the new email is already registered in the SAME course (excluding this one)
-        const isAlreadyReg = registrations.some(
+        const isAlreadyReg = genuineRegistrations.some(
           r => r.courseId === editingRegistration.courseId && 
           r.email.toLowerCase() === newEmail && 
           r.id !== editingRegistration.id
@@ -2349,13 +2900,22 @@ export default function AdminPortal({
           name: editRegForm.name,
           position: editRegForm.position || '-',
           department: editRegForm.department,
-          checkedIn: editRegForm.checkedIn,
-          checkedInAt: editRegForm.checkedIn 
+          checkedIn: effectiveCheckedIn,
+          checkedInAt: effectiveCheckedIn 
             ? (editingRegistration.checkedInAt || new Date().toISOString()) 
-            : null
+            : null,
+          attendanceStatus: nextStatus,
+          ...(cleanedDeclineReason ? { declineReason: cleanedDeclineReason } : {}),
+          ...(Object.keys(sanitizedEditPreAnswers).length > 0 ? { preAnswers: sanitizedEditPreAnswers } : {})
         };
+        if (nextStatus === 'attending') {
+          delete updatedReg.declineReason;
+        }
+        if (Object.keys(sanitizedEditPreAnswers).length === 0) {
+          delete updatedReg.preAnswers;
+        }
 
-        await setDoc(doc(db, 'registrations', newRegId), updatedReg);
+        await setDoc(doc(db, 'registrations', newRegId), cleanForFirestore(updatedReg));
         await deleteDoc(doc(db, 'registrations', editingRegistration.id));
       } else {
         const updatedReg: Registration = {
@@ -2364,16 +2924,35 @@ export default function AdminPortal({
           name: editRegForm.name,
           position: editRegForm.position || '-',
           department: editRegForm.department,
-          checkedIn: editRegForm.checkedIn,
-          checkedInAt: editRegForm.checkedIn 
+          checkedIn: effectiveCheckedIn,
+          checkedInAt: effectiveCheckedIn 
             ? (editingRegistration.checkedInAt || new Date().toISOString()) 
-            : null
+            : null,
+          attendanceStatus: nextStatus,
+          ...(cleanedDeclineReason ? { declineReason: cleanedDeclineReason } : {}),
+          ...(Object.keys(sanitizedEditPreAnswers).length > 0 ? { preAnswers: sanitizedEditPreAnswers } : {})
         };
-        await setDoc(doc(db, 'registrations', editingRegistration.id), updatedReg);
+        if (nextStatus === 'attending') {
+          delete updatedReg.declineReason;
+        }
+        if (Object.keys(sanitizedEditPreAnswers).length === 0) {
+          delete updatedReg.preAnswers;
+        }
+        await setDoc(doc(db, 'registrations', editingRegistration.id), cleanForFirestore(updatedReg));
       }
+
+      // Sync course registeredCount based on attending count
+      const newAttendingCount =
+        genuineRegistrations.filter(
+          r => r.courseId === editingRegistration.courseId && r.id !== editingRegistration.id && isAttendingRegistration(r)
+        ).length + (nextStatus === 'attending' ? 1 : 0);
+      await updateDoc(doc(db, 'courses', editingRegistration.courseId), {
+        registeredCount: newAttendingCount
+      });
 
       alert('แก้ไขข้อมูลร่วมอบรมสำเร็จ 🎉');
       setEditingRegistration(null);
+      setEditRegPreAnswers({});
     } catch (err) {
       console.error(err);
       alert('เกิดข้อผิดพลาดในการบันทึกการแก้ไข: ' + (err instanceof Error ? err.message : String(err)));
@@ -3073,8 +3652,8 @@ export default function AdminPortal({
   const handleSendBulkEmail = async () => {
     if (!selectedCourseForEmail || !bulkEmailMessage.trim()) return;
     
-    // Find all registered email lists
-    const matchedRegs = registrations.filter(r => r.courseId === selectedCourseForEmail.id);
+    // Find all genuine attending registered email lists
+    const matchedRegs = genuineRegistrations.filter(r => r.courseId === selectedCourseForEmail.id && isAttendingRegistration(r));
     const emails = matchedRegs.map(r => r.email);
 
     if (emails.length === 0) {
@@ -4159,7 +4738,7 @@ export default function AdminPortal({
 
   // Export Course registrations metrics spreadsheet
   const handleExportCourseData = (course: Course) => {
-    const matched = registrations
+    const matched = genuineRegistrations
       .filter(r => r.courseId === course.id)
       .sort((a, b) => {
         const timeA = a.registeredAt ? new Date(a.registeredAt).getTime() : 0;
@@ -4171,7 +4750,10 @@ export default function AdminPortal({
       return;
     }
 
-    const headers = ['รหัสบุคลากร', 'ชื่อ-นามสกุล', 'ตำแหน่ง', 'สังกัด/ฝ่าย', 'อีเมล', 'สิทธิ์/สถานะเช็คอิน', 'วันที่สแกน', 'คะแนนความพึงพอใจ', 'ระดับการแนะนำ', 'ข้อเสนอแนะเพิ่มเติม'];
+    const headers = [
+      'รหัสบุคลากร', 'ชื่อ-นามสกุล', 'ตำแหน่ง', 'สังกัด/ฝ่าย', 'อีเมล', 'สถานะการเข้าร่วม', 'เหตุผลที่ไม่สามารถเข้าร่วม', 'สิทธิ์/สถานะเช็คอิน', 'วันที่สแกน', 'คะแนนความพึงพอใจ', 'ระดับการแนะนำ', 'ข้อเสนอแนะเพิ่มเติม',
+      ...getCoursePreQuestionHeaders(course)
+    ];
     const rows = matched.map(m => {
       const p = personnel.find(x => (m.personnelId && x.id === m.personnelId) || (m.email && x.email && x.email.toLowerCase() === m.email.toLowerCase()));
       const pId = p?.id || m.personnelId || '-';
@@ -4179,6 +4761,7 @@ export default function AdminPortal({
       const pPos = p?.position || m.position || '-';
       const pEmail = p?.email || m.email || '-';
       const pDept = p?.department || m.department || '-';
+      const isAttending = isAttendingRegistration(m);
 
       return [
         pId,
@@ -4186,45 +4769,52 @@ export default function AdminPortal({
         pPos,
         pDept,
         pEmail,
-        m.checkedIn ? 'เช็คอินแล้ว' : 'ลงทะเบียนรอเข้าอบรม',
-        m.checkedInAt ? new Date(m.checkedInAt).toLocaleString('th-TH') : '-',
+        getRegistrationAttendanceLabel(m),
+        getRegistrationDeclineReason(m),
+        !isAttending ? 'แจ้งไม่สามารถเข้าร่วม' : (m.checkedIn ? 'เช็คอินแล้ว' : 'ลงทะเบียนรอเข้าอบรม'),
+        isAttending && m.checkedInAt ? new Date(m.checkedInAt).toLocaleString('th-TH') : '-',
         m.feedback ? String(m.feedback.satisfaction) : '-',
         m.feedback ? String(m.feedback.recommendation ?? '-') : '-',
-        m.feedback ? m.feedback.comments || '-' : '-'
+        m.feedback ? m.feedback.comments || '-' : '-',
+        ...getRegistrationPreAnswerCells(m, course)
       ];
     });
 
     downloadCSV(`รายงาน_อบรม_${course.title}.csv`, headers, rows);
   };
 
-  // Generate overview data calculations
+  // Generate overview data calculations (genuine attending registrations + unified evaluation responses)
   const isAllCourses = selectedDashboardCourseId === 'all';
   const selectedDashboardCourse = courses.find(c => c.id === selectedDashboardCourseId);
 
   const dashboardRegs = isAllCourses 
-    ? registrations 
-    : registrations.filter(r => r.courseId === selectedDashboardCourseId);
+    ? genuineRegistrations.filter(isAttendingRegistration)
+    : genuineRegistrations.filter(r => r.courseId === selectedDashboardCourseId && isAttendingRegistration(r));
+
+  const dashboardEvals = isAllCourses
+    ? unifiedEvaluations
+    : unifiedEvaluations.filter(ev => ev.courseId === selectedDashboardCourseId);
 
   const totalRegCount = dashboardRegs.length;
   const checkedInCount = dashboardRegs.filter(r => r.checkedIn).length;
   const attendanceRate = totalRegCount > 0 ? Math.round((checkedInCount / totalRegCount) * 100) : 0;
 
   // Average overall satisfaction (out of 5)
-  const ratedRegs = dashboardRegs.filter(r => r.feedback && r.feedback.satisfaction);
+  const ratedRegs = dashboardEvals.filter(ev => ev.feedback && ev.feedback.satisfaction);
   const rawAvgSatisfaction = ratedRegs.length > 0
     ? Number((ratedRegs.reduce((acc, current) => acc + (current.feedback?.satisfaction || 0), 0) / ratedRegs.length).toFixed(2))
     : 0;
   const avgSatisfactionPercent = rawAvgSatisfaction > 0 ? Math.round(rawAvgSatisfaction * 20) : 0;
 
   // Average recommendation score (out of 5)
-  const ratedRecs = dashboardRegs.filter(r => r.feedback && r.feedback.recommendation !== undefined);
+  const ratedRecs = dashboardEvals.filter(ev => ev.feedback && ev.feedback.recommendation !== undefined);
   const rawAvgRecommendation = ratedRecs.length > 0
     ? Number((ratedRecs.reduce((acc, current) => acc + (current.feedback?.recommendation || 0), 0) / ratedRecs.length).toFixed(2))
     : 0;
 
   // Ratings distribution (1-5 stars) for specific course view
   const singleCourseRatingData = [1, 2, 3, 4, 5].map(star => {
-    const count = ratedRegs.filter(r => r.feedback?.satisfaction === star).length;
+    const count = ratedRegs.filter(ev => ev.feedback?.satisfaction === star).length;
     const percentage = ratedRegs.length > 0 ? Math.round((count / ratedRegs.length) * 100) : 0;
     return {
       name: `${star} ดาว`,
@@ -4235,12 +4825,12 @@ export default function AdminPortal({
 
   // Prepare chart metrics comparing presence vs feedback
   const chartData = courses.map(c => {
-    const courseRegs = registrations.filter(r => r.courseId === c.id);
+    const courseRegs = genuineRegistrations.filter(r => r.courseId === c.id && isAttendingRegistration(r));
     const total = courseRegs.length;
     const presence = courseRegs.filter(r => r.checkedIn).length;
     const rate = total > 0 ? (presence / total) * 100 : 0;
     
-    const rated = courseRegs.filter(r => r.feedback && r.feedback.satisfaction);
+    const rated = unifiedEvaluations.filter(ev => ev.courseId === c.id && ev.feedback && ev.feedback.satisfaction);
     const satisfaction = rated.length > 0 
       ? (rated.reduce((acc, curr) => acc + (curr.feedback?.satisfaction || 0), 0) / rated.length) * 20
       : 0;
@@ -4263,7 +4853,7 @@ export default function AdminPortal({
     value: deptMap[key]
   })).sort((a, b) => b.value - a.value);
 
-  const COLORS = ['#F97316', '#071A4B', '#0D2566', '#EA580C', '#059669', '#2563EB', '#64748B', '#EAB308'];
+  const COLORS = ['#8B5CF6', '#FB923C', '#7C3AED', '#EA580C', '#10B981', '#A78BFA', '#FDBA74', '#6D28D9'];
 
   // Export Summary of All Courses Metrics as CSV
   const handleExportAllCoursesSummary = () => {
@@ -4280,6 +4870,7 @@ export default function AdminPortal({
       'เวลาจัดสัมมนา',
       'สถานที่อบรมสัมมนา',
       'จำนวนผู้ลงทะเบียนทั้งหมด (ที่นั่ง)',
+      'จำนวนผู้แจ้งไม่สามารถเข้าร่วม (คน)',
       'จำนวนผู้เช็คอินจริง (คน)',
       'อัตราการเข้าอบรม (%)',
       'จำนวนแบบประเมินที่ส่งกลับ',
@@ -4289,18 +4880,20 @@ export default function AdminPortal({
     ];
 
     const rows = courses.map((c, index) => {
-      const courseRegs = registrations.filter(r => r.courseId === c.id);
+      const courseAllRegs = genuineRegistrations.filter(r => r.courseId === c.id);
+      const courseRegs = courseAllRegs.filter(isAttendingRegistration);
+      const declinedCount = courseAllRegs.filter(r => !isAttendingRegistration(r)).length;
       const total = courseRegs.length;
       const presence = courseRegs.filter(r => r.checkedIn).length;
       const rate = total > 0 ? Math.round((presence / total) * 100) : 0;
 
-      const rated = courseRegs.filter(r => r.feedback && r.feedback.satisfaction);
+      const rated = unifiedEvaluations.filter(ev => ev.courseId === c.id && ev.feedback && ev.feedback.satisfaction);
       const avgSat = rated.length > 0
         ? Number((rated.reduce((acc, curr) => acc + (curr.feedback?.satisfaction || 0), 0) / rated.length).toFixed(2))
         : 0;
       const avgSatPercent = Math.round(avgSat * 20);
 
-      const ratedRec = courseRegs.filter(r => r.feedback && r.feedback.recommendation !== undefined);
+      const ratedRec = unifiedEvaluations.filter(ev => ev.courseId === c.id && ev.feedback && ev.feedback.recommendation !== undefined);
       const avgRec = ratedRec.length > 0
         ? Number((ratedRec.reduce((acc, curr) => acc + (curr.feedback?.recommendation || 0), 0) / ratedRec.length).toFixed(2))
         : 0;
@@ -4313,6 +4906,7 @@ export default function AdminPortal({
         c.time,
         c.location,
         total,
+        declinedCount,
         presence,
         rate,
         rated.length,
@@ -4377,34 +4971,34 @@ export default function AdminPortal({
   });
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] flex flex-col font-sans text-[#071A4B]" id="admin-portal-container">
+    <div className="min-h-screen bg-[#FAF8F5] flex flex-col font-sans text-[#2E1F47]" id="admin-portal-container">
       {/* 1. TOP NAVIGATION / HEADER */}
-      <header className="w-full bg-[#071A4B] text-white flex flex-col border-b border-white/10 z-10 shadow-sm" id="admin-top-nav">
+      <header className="w-full bg-white/95 backdrop-blur-md text-[#2E1F47] flex flex-col border-b border-[#E9E4F5] z-10 shadow-xs" id="admin-top-nav">
         {/* Upper Top Bar: Logo & Admin profile */}
-        <div className="px-6 py-4 flex flex-col md:flex-row md:items-center justify-between border-b border-white/10 gap-4" id="top-nav-logo-bar">
+        <div className="px-6 py-3.5 flex flex-col md:flex-row md:items-center justify-between border-b border-[#F3EEFF] gap-4" id="top-nav-logo-bar">
           <div className="flex items-center gap-3">
-            <span className="h-10 w-10 rounded-full bg-[#F97316] flex items-center justify-center font-black text-white text-sm shadow-sm">
+            <span className="h-10 w-10 rounded-full bg-gradient-to-br from-[#7C3AED] to-[#FB923C] flex items-center justify-center font-black text-white text-sm shadow-sm">
               BU
             </span>
             <div>
-              <h2 className="text-sm font-black tracking-wide text-white uppercase leading-none">BU Training</h2>
-              <p className="text-[10px] font-bold tracking-[0.14em] text-[#F97316] mt-1 uppercase leading-none">Management System</p>
+              <h2 className="text-sm font-black tracking-wide text-[#2E1F47] uppercase leading-none">BU Training</h2>
+              <p className="text-[10px] font-bold tracking-[0.14em] text-[#EA580C] mt-1 uppercase leading-none">Management System</p>
             </div>
           </div>
 
           {/* Right Admin info */}
           <div className="flex items-center gap-4 text-xs" id="top-nav-profile">
             <div className="flex items-center gap-2.5">
-              <span className="font-extrabold text-[9px] tracking-wider bg-[#F97316]/20 text-orange-300 px-2.5 py-0.5 rounded-full border border-[#F97316]/40">ADMIN</span>
+              <span className="font-extrabold text-[9px] tracking-wider bg-[#FFF4EC] text-[#9A3412] px-2.5 py-0.5 rounded-full border border-[#FED7AA]">ADMIN</span>
               <div className="text-left">
-                <p className="font-bold text-white text-xs leading-tight">{currentAdminProfile ? currentAdminProfile.name : userName}</p>
-                <p className="text-slate-300 font-mono text-[10px]">{userEmail}</p>
+                <p className="font-bold text-[#2E1F47] text-xs leading-tight">{currentAdminProfile ? currentAdminProfile.name : userName}</p>
+                <p className="text-[#64748B] font-mono text-[10px]">{userEmail}</p>
               </div>
             </div>
-            <div className="h-6 w-[1px] bg-white/15 hidden sm:block"></div>
+            <div className="h-6 w-[1px] bg-[#E9E4F5] hidden sm:block"></div>
             <button
               onClick={() => { window.location.href = '/'; }}
-              className="px-3.5 py-1.5 rounded-full border border-white/20 text-xs font-bold text-slate-200 hover:bg-white/10 hover:text-white transition cursor-pointer"
+              className="px-3.5 py-1.5 rounded-full border border-[#DDD6FE] bg-[#F5F3FF] text-xs font-bold text-[#5B21B6] hover:bg-[#EDE9FE] hover:border-[#C4B5FD] transition cursor-pointer"
               title="ออกจากเว็บบริการแอดมิน"
             >
               ออกจากระบบแอดมิน
@@ -4413,14 +5007,14 @@ export default function AdminPortal({
         </div>
 
         {/* Horizontal Navigation Tab Bar */}
-        <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-[#071A4B] bg-[#0A2463] border-t border-white/10" id="top-nav-tabs">
-          <nav className="flex items-center gap-2 p-3 min-w-max mx-2" id="top-nav-menu">
+        <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#DDD6FE] scrollbar-track-[#FAF8F5] bg-[#FDFBFF]" id="top-nav-tabs">
+          <nav className="flex items-center gap-2 p-2.5 min-w-max mx-2" id="top-nav-menu">
             <button
               onClick={() => setActiveTab('dashboard')}
               className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
                 activeTab === 'dashboard'
-                  ? 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-sm'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
+                  ? 'bg-[#7C3AED] hover:bg-[#6D28D9] text-white shadow-sm'
+                  : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-[#F5F3FF]'
               }`}
             >
               <Target className="h-4 w-4" />
@@ -4431,8 +5025,8 @@ export default function AdminPortal({
               onClick={() => setActiveTab('courses')}
               className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
                 activeTab === 'courses'
-                  ? 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-sm'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
+                  ? 'bg-[#7C3AED] hover:bg-[#6D28D9] text-white shadow-sm'
+                  : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-[#F5F3FF]'
               }`}
             >
               <Calendar className="h-4 w-4" />
@@ -4448,8 +5042,8 @@ export default function AdminPortal({
               }}
               className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
                 activeTab === 'applicants'
-                  ? 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-sm'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
+                  ? 'bg-[#7C3AED] hover:bg-[#6D28D9] text-white shadow-sm'
+                  : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-[#F5F3FF]'
               }`}
             >
               <FileSpreadsheet className="h-4 w-4" />
@@ -4460,8 +5054,8 @@ export default function AdminPortal({
               onClick={() => setActiveTab('personnel')}
               className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
                 activeTab === 'personnel'
-                  ? 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-sm'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
+                  ? 'bg-[#7C3AED] hover:bg-[#6D28D9] text-white shadow-sm'
+                  : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-[#F5F3FF]'
               }`}
             >
               <Users className="h-4 w-4" />
@@ -4472,8 +5066,8 @@ export default function AdminPortal({
               onClick={() => setActiveTab('invitations')}
               className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
                 activeTab === 'invitations'
-                  ? 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-sm'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
+                  ? 'bg-[#7C3AED] hover:bg-[#6D28D9] text-white shadow-sm'
+                  : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-[#F5F3FF]'
               }`}
             >
               <Mail className="h-4 w-4" />
@@ -4489,8 +5083,8 @@ export default function AdminPortal({
               }}
               className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
                 activeTab === 'evaluations'
-                  ? 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-sm'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
+                  ? 'bg-[#7C3AED] hover:bg-[#6D28D9] text-white shadow-sm'
+                  : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-[#F5F3FF]'
               }`}
             >
               <Award className="h-4 w-4" />
@@ -4501,8 +5095,8 @@ export default function AdminPortal({
               onClick={() => setActiveTab('admins')}
               className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
                 activeTab === 'admins'
-                  ? 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-sm'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
+                  ? 'bg-[#7C3AED] hover:bg-[#6D28D9] text-white shadow-sm'
+                  : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-[#F5F3FF]'
               }`}
             >
               <Shield className="h-4 w-4" />
@@ -4513,8 +5107,8 @@ export default function AdminPortal({
               onClick={() => setActiveTab('settings')}
               className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
                 activeTab === 'settings'
-                  ? 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-sm'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
+                  ? 'bg-[#7C3AED] hover:bg-[#6D28D9] text-white shadow-sm'
+                  : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-[#F5F3FF]'
               }`}
             >
               <Settings className="h-4 w-4" />
@@ -4527,28 +5121,28 @@ export default function AdminPortal({
       {/* 2. MAIN CONTENT AREA */}
       <main className="flex-1 p-5 md:p-8 max-w-[1440px] w-full mx-auto overflow-x-hidden space-y-6" id="admin-main-pane">
         {/* Top Header Bar inside content */}
-        <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] p-5 md:p-6 rounded-2xl shadow-sm" id="content-header-bar">
+        <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] p-5 md:p-6 rounded-3xl shadow-xs" id="content-header-bar">
           <div className="flex items-center gap-3.5">
-            <span className="w-11 h-11 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+            <span className="w-11 h-11 rounded-full bg-[#EDE9FE] text-[#5B21B6] flex items-center justify-center shrink-0">
               <Shield className="h-5 w-5" />
             </span>
             <div>
               <p className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-2">
-                <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                 Learning Development Office · Admin Portal
               </p>
-              <h1 className="text-xl md:text-2xl font-extrabold tracking-tight text-[#071A4B] leading-tight mt-0.5">
-                BU Training <span className="text-[#F97316]">Management</span>
+              <h1 className="text-xl md:text-2xl font-extrabold tracking-tight text-[#2E1F47] leading-tight mt-0.5">
+                BU Training <span className="text-[#7C3AED]">Management</span>
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 text-xs font-bold text-slate-600 tabular-nums" id="top-header-right-actions">
-            <span className="px-3.5 py-1.5 rounded-full bg-[#F5F7FA] border border-[#E2E8F0] text-[#071A4B]">
+          <div className="flex items-center gap-2.5 text-xs font-bold text-[#4C3575] tabular-nums" id="top-header-right-actions">
+            <span className="px-3.5 py-1.5 rounded-full bg-[#F5F3FF] border border-[#DDD6FE] text-[#2E1F47]">
               หลักสูตร {courses.length} โครงการ
             </span>
-            <span className="px-3.5 py-1.5 rounded-full bg-[#F5F7FA] border border-[#E2E8F0] text-[#071A4B]">
-              ลงทะเบียนสะสม {registrations.length} รายการ
+            <span className="px-3.5 py-1.5 rounded-full bg-[#FFF4EC] border border-[#FED7AA] text-[#9A3412]">
+              ลงทะเบียนสะสม {genuineRegistrations.length} รายการ
             </span>
           </div>
         </header>
@@ -4557,26 +5151,26 @@ export default function AdminPortal({
           <div className="space-y-6 py-4" id="admin-loading-skeleton">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {[1, 2, 3, 4].map((idx) => (
-                <div key={idx} className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm space-y-4 animate-pulse">
+                <div key={idx} className="bg-white border border-[#E9E4F5] rounded-3xl p-6 shadow-xs space-y-4 animate-pulse">
                   <div className="flex justify-between items-start">
                     <div className="space-y-2 flex-1">
-                      <div className="h-3 w-24 bg-slate-200 rounded-full"></div>
-                      <div className="h-8 w-28 bg-slate-200 rounded-xl"></div>
+                      <div className="h-3 w-24 bg-[#EDE9FE] rounded-full"></div>
+                      <div className="h-8 w-28 bg-[#EDE9FE] rounded-xl"></div>
                     </div>
-                    <div className="w-11 h-11 rounded-full bg-slate-200"></div>
+                    <div className="w-11 h-11 rounded-full bg-[#FFF4EC]"></div>
                   </div>
-                  <div className="h-3 w-36 bg-slate-100 rounded-full"></div>
+                  <div className="h-3 w-36 bg-[#F5F3FF] rounded-full"></div>
                 </div>
               ))}
             </div>
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="lg:col-span-2 bg-white border border-[#E2E8F0] rounded-2xl p-6 h-80 animate-pulse">
-                <div className="h-4 w-56 bg-slate-200 rounded-full mb-6"></div>
-                <div className="h-56 bg-slate-100 rounded-xl"></div>
+              <div className="lg:col-span-2 bg-white border border-[#E9E4F5] rounded-3xl p-6 h-80 animate-pulse">
+                <div className="h-4 w-56 bg-[#EDE9FE] rounded-full mb-6"></div>
+                <div className="h-56 bg-[#F5F3FF] rounded-2xl"></div>
               </div>
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 h-80 animate-pulse">
-                <div className="h-4 w-44 bg-slate-200 rounded-full mb-6"></div>
-                <div className="h-56 bg-slate-100 rounded-xl"></div>
+              <div className="bg-white border border-[#E9E4F5] rounded-3xl p-6 h-80 animate-pulse">
+                <div className="h-4 w-44 bg-[#EDE9FE] rounded-full mb-6"></div>
+                <div className="h-56 bg-[#FFF9F5] rounded-2xl"></div>
               </div>
             </div>
           </div>
@@ -4584,20 +5178,20 @@ export default function AdminPortal({
         /* Executive Dashboard tab */
         <div className="space-y-8" id="dashboard-tab-content">
           {/* Dashboard Scope Filter Card */}
-          <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] p-5 md:p-6 rounded-2xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] p-5 md:p-6 rounded-3xl shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-start gap-3.5">
-              <span className="w-10 h-10 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0 mt-0.5">
+              <span className="w-10 h-10 rounded-full bg-[#FFF4EC] border border-[#FED7AA] text-[#EA580C] flex items-center justify-center shrink-0 mt-0.5">
                 <Filter className="h-4.5 w-4.5" />
               </span>
               <div className="space-y-1">
                 <p className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-2">
-                  <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                  <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                   Analytics Scope
                 </p>
-                <h2 className="text-base md:text-lg font-extrabold text-[#071A4B]">
-                  ตัวกรองและขอบเขต<span className="text-[#F97316]">วิเคราะห์โครงการอบรม</span>
+                <h2 className="text-base md:text-lg font-extrabold text-[#2E1F47]">
+                  ตัวกรองและขอบเขต<span className="text-[#7C3AED]">วิเคราะห์โครงการอบรม</span>
                 </h2>
-                <p className="text-xs text-slate-500 font-sans leading-relaxed">
+                <p className="text-xs text-[#64748B] font-sans leading-relaxed">
                   {isAllCourses 
                     ? '📊 กำลังแสดงรายงานสรุปสถิติจำนวนรวมสะสมของ "ทุกโครงการอบรมทั้งหมด" ในระบบ' 
                     : `🎯 กำลังแสดงรายงานวิเคราะห์เจาะลึกเฉพาะหัวข้อ: "${selectedDashboardCourse?.title}"`}
@@ -4609,7 +5203,7 @@ export default function AdminPortal({
               <select
                 value={selectedDashboardCourseId}
                 onChange={(e) => setSelectedDashboardCourseId(e.target.value)}
-                className="bg-[#F5F7FA] border border-[#E2E8F0] text-[#071A4B] px-4 py-2.5 rounded-full text-xs font-bold focus:outline-none focus:border-[#071A4B] cursor-pointer min-h-[42px] max-w-full sm:max-w-xs md:max-w-md truncate shadow-xs"
+                className="bg-[#FAF8F5] border border-[#DDD6FE] text-[#2E1F47] px-4 py-2.5 rounded-full text-xs font-bold focus:outline-none focus:border-[#7C3AED] cursor-pointer min-h-[42px] max-w-full sm:max-w-xs md:max-w-md truncate shadow-xs"
               >
                 <option value="all">🌐 ภาพรวมรวมสะสมทุกหลักสูตร (All Courses)</option>
                 {courses.filter(c => !c.archived || c.id === selectedDashboardCourseId || showArchivedInDropdown).map(c => (
@@ -4623,10 +5217,10 @@ export default function AdminPortal({
                 <button
                   type="button"
                   onClick={handleExportAllCoursesSummary}
-                  className="pl-5 pr-2 py-1.5 bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold rounded-full transition flex items-center gap-2.5 shadow-sm min-h-[42px] cursor-pointer"
+                  className="pl-5 pr-2 py-1.5 bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-bold rounded-full transition flex items-center gap-2.5 shadow-sm min-h-[42px] cursor-pointer"
                 >
                   <span>ส่งออกสถิติทุกวิชา (CSV)</span>
-                  <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                     <ArrowRight className="h-3.5 w-3.5" />
                   </span>
                 </button>
@@ -4635,18 +5229,18 @@ export default function AdminPortal({
                   <button
                     type="button"
                     onClick={() => selectedDashboardCourse && handleExportCourseData(selectedDashboardCourse)}
-                    className="pl-5 pr-2 py-1.5 bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold rounded-full transition flex items-center gap-2.5 shadow-sm min-h-[42px] cursor-pointer"
+                    className="pl-5 pr-2 py-1.5 bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-bold rounded-full transition flex items-center gap-2.5 shadow-sm min-h-[42px] cursor-pointer"
                     title="ส่งออกรายชื่อผู้ลงทะเบียนและแบบประเมิน"
                   >
                     <span>ดึงรายชื่อและผลประเมิน (CSV)</span>
-                    <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                    <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                       <ArrowRight className="h-3.5 w-3.5" />
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setSelectedDashboardCourseId('all')}
-                    className="px-4 py-2 bg-white hover:bg-slate-50 text-[#071A4B] text-xs font-bold rounded-full transition border border-[#E2E8F0] hover:border-[#071A4B] min-h-[42px] cursor-pointer"
+                    className="px-4 py-2 bg-white hover:bg-[#F5F3FF] text-[#2E1F47] text-xs font-bold rounded-full transition border border-[#DDD6FE] hover:border-[#7C3AED] min-h-[42px] cursor-pointer"
                   >
                     <span>ล้างตัวกรอง</span>
                   </button>
@@ -4657,75 +5251,75 @@ export default function AdminPortal({
 
           {/* Key Metrics Banners */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5" id="stats-grid">
-            <div className="bg-[#071A4B] text-white p-6 rounded-2xl shadow-sm border border-white/10 border-b-2 border-b-[#F97316]">
+            <div className="bg-[#EDE9FE] text-[#2E1F47] p-6 rounded-3xl shadow-xs border border-[#DDD6FE] border-b-2 border-b-[#7C3AED]">
               <div className="flex justify-between items-start gap-3">
                 <div>
-                  <p className="text-[11px] font-bold text-slate-300 uppercase tracking-wider font-sans">จำนวนผู้ลงทะเบียน</p>
-                  <h3 className="text-2xl md:text-3xl font-extrabold text-white mt-1.5 tabular-nums">{totalRegCount} ที่นั่ง</h3>
+                  <p className="text-[11px] font-bold text-[#5B21B6] uppercase tracking-wider font-sans">จำนวนผู้ลงทะเบียน</p>
+                  <h3 className="text-2xl md:text-3xl font-extrabold text-[#2E1F47] mt-1.5 tabular-nums">{totalRegCount} ที่นั่ง</h3>
                 </div>
-                <span className="w-11 h-11 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                <span className="w-11 h-11 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                   <Users className="h-5 w-5" />
                 </span>
               </div>
-              <p className="text-xs text-slate-300 mt-4 font-sans">
+              <p className="text-xs text-[#4C3575] mt-4 font-sans">
                 {isAllCourses ? 'รวมทุกวิชาวิทยากรในระบบสะสม' : 'เฉพาะหัวข้อการสัมมนาวิชาการนี้'}
               </p>
             </div>
 
-            <div className="bg-gradient-to-br from-[#F97316] to-[#EA580C] text-white p-6 rounded-2xl shadow-sm">
+            <div className="bg-[#FFF4EC] text-[#7C2D12] p-6 rounded-3xl shadow-xs border border-[#FED7AA] border-b-2 border-b-[#EA580C]">
               <div className="flex justify-between items-start gap-3">
                 <div>
-                  <p className="text-[11px] font-bold text-orange-100 uppercase tracking-wider font-sans">ยอดผู้เข้ารับการเช็คอิน</p>
-                  <h3 className="text-2xl md:text-3xl font-extrabold text-white mt-1.5 tabular-nums">{checkedInCount} คน</h3>
+                  <p className="text-[11px] font-bold text-[#9A3412] uppercase tracking-wider font-sans">ยอดผู้เข้ารับการเช็คอิน</p>
+                  <h3 className="text-2xl md:text-3xl font-extrabold text-[#7C2D12] mt-1.5 tabular-nums">{checkedInCount} คน</h3>
                 </div>
-                <span className="w-11 h-11 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <span className="w-11 h-11 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                   <CheckCircle className="h-5 w-5" />
                 </span>
               </div>
-              <p className="text-xs text-orange-50 mt-4 font-bold flex items-center gap-1 font-sans tabular-nums">
+              <p className="text-xs text-[#9A3412] mt-4 font-bold flex items-center gap-1 font-sans tabular-nums">
                 <span>คิดเป็นร้อยละ {attendanceRate}% ของยอดสำรองสิทธิ์</span>
               </p>
             </div>
 
-            <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] p-6 rounded-2xl shadow-sm">
+            <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] p-6 rounded-3xl shadow-xs">
               <div className="flex justify-between items-start gap-3">
                 <div>
-                  <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider font-sans">ระดับความพึงพอใจเฉลี่ย</p>
-                  <h3 className="text-2xl md:text-3xl font-extrabold text-[#071A4B] mt-1.5 tabular-nums">
+                  <p className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider font-sans">ระดับความพึงพอใจเฉลี่ย</p>
+                  <h3 className="text-2xl md:text-3xl font-extrabold text-[#2E1F47] mt-1.5 tabular-nums">
                     {rawAvgSatisfaction > 0 ? `★ ${rawAvgSatisfaction} / 5` : '-'}
                   </h3>
                 </div>
-                <span className="w-11 h-11 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                <span className="w-11 h-11 rounded-full bg-[#FFF4EC] text-[#EA580C] border border-[#FED7AA] flex items-center justify-center shrink-0">
                   <Target className="h-5 w-5" />
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-4 font-bold font-sans tabular-nums">
+              <p className="text-xs text-[#64748B] mt-4 font-bold font-sans tabular-nums">
                 {avgSatisfactionPercent > 0 
                   ? `เทียบเป็นเปอร์เซ็นต์ได้ ${avgSatisfactionPercent}% (${ratedRegs.length} ผู้ประเมิน)` 
                   : 'ยังไม่มีผู้ทำแบบประเมินผลความพึงพอใจ'}
               </p>
             </div>
 
-            <div className="bg-[#0D2566] text-white p-6 rounded-2xl shadow-sm border border-white/10">
+            <div className="bg-[#F5F3FF] text-[#2E1F47] p-6 rounded-3xl shadow-xs border border-[#DDD6FE]">
               <div className="flex justify-between items-start gap-3">
                 {isAllCourses ? (
                   <div>
-                    <p className="text-[11px] font-bold text-slate-300 uppercase tracking-wider font-sans">จำนวนโครงการอบรมสัมมนา</p>
-                    <h3 className="text-2xl md:text-3xl font-extrabold text-white mt-1.5 tabular-nums">{courses.length} หัวข้อ</h3>
+                    <p className="text-[11px] font-bold text-[#5B21B6] uppercase tracking-wider font-sans">จำนวนโครงการอบรมสัมมนา</p>
+                    <h3 className="text-2xl md:text-3xl font-extrabold text-[#2E1F47] mt-1.5 tabular-nums">{courses.length} หัวข้อ</h3>
                   </div>
                 ) : (
                   <div>
-                    <p className="text-[11px] font-bold text-slate-300 uppercase tracking-wider font-sans">การแนะนำหลักสูตรต่อ</p>
-                    <h3 className="text-2xl md:text-3xl font-extrabold text-white mt-1.5 tabular-nums">
+                    <p className="text-[11px] font-bold text-[#5B21B6] uppercase tracking-wider font-sans">การแนะนำหลักสูตรต่อ</p>
+                    <h3 className="text-2xl md:text-3xl font-extrabold text-[#2E1F47] mt-1.5 tabular-nums">
                       {rawAvgRecommendation > 0 ? `★ ${rawAvgRecommendation} / 5` : '-'}
                     </h3>
                   </div>
                 )}
-                <span className="w-11 h-11 rounded-full bg-white text-[#071A4B] flex items-center justify-center shrink-0">
+                <span className="w-11 h-11 rounded-full bg-white text-[#7C3AED] border border-[#DDD6FE] flex items-center justify-center shrink-0">
                   <Landmark className="h-5 w-5" />
                 </span>
               </div>
-              <p className="text-xs text-slate-300 mt-4 font-bold font-sans">
+              <p className="text-xs text-[#4C3575] mt-4 font-bold font-sans">
                 {isAllCourses 
                   ? 'จากกำลังโครงสร้างโครงการปีปัจจุบัน' 
                   : 'จากระดับ 5 ดาวความพร้อมแนะนำต่อเพื่อนพนักงาน'}
@@ -4738,27 +5332,27 @@ export default function AdminPortal({
             
             {isAllCourses ? (
               /* All Courses view - Presence vs Rating comparison chart */
-              <div className="bg-white border border-[#E2E8F0] p-6 rounded-2xl shadow-sm lg:col-span-2">
-                <h3 className="text-base font-extrabold text-[#071A4B] mb-4 flex items-center gap-2.5">
-                  <span className="w-8 h-8 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+              <div className="bg-white border border-[#E9E4F5] p-6 rounded-3xl shadow-xs lg:col-span-2">
+                <h3 className="text-base font-extrabold text-[#2E1F47] mb-4 flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-full bg-[#FFF4EC] text-[#EA580C] border border-[#FED7AA] flex items-center justify-center shrink-0">
                     <Target className="h-4 w-4" />
                   </span>
                   <span>วิเคราะห์เปรียบเทียบอัตราเข้าร่วมและระดับคะแนนความประเมิน (%)</span>
                 </h3>
                 
                 {chartData.length === 0 ? (
-                  <div className="h-64 flex items-center justify-center text-slate-400 text-xs font-sans border border-dashed border-[#E2E8F0] rounded-xl bg-[#F5F7FA]">ยังไม่มีชุดข้อมูลสรุปทางสถิติรองรับการวิเคราะห์</div>
+                  <div className="h-64 flex items-center justify-center text-[#64748B] text-xs font-sans border border-dashed border-[#DDD6FE] rounded-2xl bg-[#FAF8F5]">ยังไม่มีชุดข้อมูลสรุปทางสถิติรองรับการวิเคราะห์</div>
                 ) : (
                   <div className="h-72">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={chartData} margin={{ top: 20, right: 30, left: 0, bottom: 5 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E9E4F5" />
                         <XAxis dataKey="name" stroke="#64748B" fontSize={9} tickLine={false} />
                         <YAxis stroke="#64748B" fontSize={11} domain={[0, 100]} tickLine={false} />
-                        <Tooltip contentStyle={{ background: '#071A4B', borderRadius: '10px', border: 'none', color: '#fff', fontSize: '11px' }} />
+                        <Tooltip contentStyle={{ background: '#2E1F47', borderRadius: '12px', border: 'none', color: '#fff', fontSize: '11px' }} />
                         <Legend iconSize={8} wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
-                        <Bar dataKey="อัตราเข้าอบรม (%)" fill="#F97316" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="ความพึงพอใจ/คะแนน (%)" fill="#071A4B" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="อัตราเข้าอบรม (%)" fill="#FB923C" radius={[6, 6, 0, 0]} />
+                        <Bar dataKey="ความพึงพอใจ/คะแนน (%)" fill="#7C3AED" radius={[6, 6, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -4766,29 +5360,29 @@ export default function AdminPortal({
               </div>
             ) : (
               /* Specific Course view - Detailed rating distribution 1-5 stars */
-              <div className="bg-white border border-[#E2E8F0] p-6 rounded-2xl shadow-sm lg:col-span-2">
-                <h3 className="text-base font-extrabold text-[#071A4B] mb-4 flex items-center gap-2.5">
-                  <span className="w-8 h-8 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+              <div className="bg-white border border-[#E9E4F5] p-6 rounded-3xl shadow-xs lg:col-span-2">
+                <h3 className="text-base font-extrabold text-[#2E1F47] mb-4 flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-full bg-[#FFF4EC] text-[#EA580C] border border-[#FED7AA] flex items-center justify-center shrink-0">
                     <Target className="h-4 w-4" />
                   </span>
                   <span>การแจกแจงคะแนนแบบประเมินความพึงพอใจหลักสูตร (จำนวนคนแยกตามดาว)</span>
                 </h3>
                 
                 {ratedRegs.length === 0 ? (
-                  <div className="h-64 flex items-center justify-center text-slate-400 text-xs border border-dashed border-[#E2E8F0] bg-[#F5F7FA] rounded-xl font-sans">
+                  <div className="h-64 flex items-center justify-center text-[#64748B] text-xs border border-dashed border-[#DDD6FE] bg-[#FAF8F5] rounded-2xl font-sans">
                     ยังไม่มีข้อมูลแบบประเมินผลความพึงพอใจในวิชาการรอบนี้
                   </div>
                 ) : (
                   <div className="h-72">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={singleCourseRatingData} margin={{ top: 20, right: 30, left: 0, bottom: 5 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E9E4F5" />
                         <XAxis dataKey="name" stroke="#64748B" fontSize={11} tickLine={false} />
                         <YAxis stroke="#64748B" fontSize={11} tickLine={false} />
-                        <Tooltip contentStyle={{ background: '#071A4B', borderRadius: '10px', border: 'none', color: '#fff', fontSize: '11px' }} />
+                        <Tooltip contentStyle={{ background: '#2E1F47', borderRadius: '12px', border: 'none', color: '#fff', fontSize: '11px' }} />
                         <Legend iconSize={8} wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
-                        <Bar name="จำนวนผู้ให้คะแนน (คน)" dataKey="จำนวนผู้ให้คะแนน" fill="#F97316" radius={[4, 4, 0, 0]} />
-                        <Bar name="สัดส่วนเปอร์เซ็นต์ (%)" dataKey="สัดส่วน (%)" fill="#071A4B" radius={[4, 4, 0, 0]} />
+                        <Bar name="จำนวนผู้ให้คะแนน (คน)" dataKey="จำนวนผู้ให้คะแนน" fill="#FB923C" radius={[6, 6, 0, 0]} />
+                        <Bar name="สัดส่วนเปอร์เซ็นต์ (%)" dataKey="สัดส่วน (%)" fill="#7C3AED" radius={[6, 6, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -4797,16 +5391,16 @@ export default function AdminPortal({
             )}
 
             {/* Department share Pie */}
-            <div className="bg-white border border-[#E2E8F0] p-6 rounded-2xl shadow-sm">
-              <h3 className="text-base font-extrabold text-[#071A4B] mb-4 flex items-center gap-2.5">
-                <span className="w-8 h-8 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+            <div className="bg-white border border-[#E9E4F5] p-6 rounded-3xl shadow-xs">
+              <h3 className="text-base font-extrabold text-[#2E1F47] mb-4 flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-full bg-[#EDE9FE] text-[#5B21B6] flex items-center justify-center shrink-0">
                   <Users className="h-4 w-4" />
                 </span>
                 <span>{isAllCourses ? 'สัดส่วนการมีส่วนร่วมแยกตามสังกัดรวม' : 'สัดส่วนผู้เข้าร่วมแยกตามสังกัดวิชา'}</span>
               </h3>
               
               {deptChartData.length === 0 ? (
-                <div className="h-64 flex items-center justify-center text-slate-400 text-xs text-center border border-dashed border-[#E2E8F0] bg-[#F5F7FA] rounded-xl p-6 font-sans">
+                <div className="h-64 flex items-center justify-center text-[#64748B] text-xs text-center border border-dashed border-[#DDD6FE] bg-[#FAF8F5] rounded-2xl p-6 font-sans">
                   ไม่มีสัดส่วนสถิติสังกัด เนื่องจากยังไม่มีบุคลากรมาทำกิจกรรมในระบบ
                 </div>
               ) : (
@@ -4827,11 +5421,11 @@ export default function AdminPortal({
                             <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                           ))}
                         </Pie>
-                        <Tooltip contentStyle={{ fontSize: '11px', borderRadius: '8px' }} />
+                        <Tooltip contentStyle={{ fontSize: '11px', borderRadius: '10px' }} />
                       </PieChart>
                     </ResponsiveContainer>
                   </div>
-                  <div className="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-[10px] text-slate-600 max-h-[72px] overflow-y-auto tabular-nums">
+                  <div className="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-[10px] text-[#4C3575] max-h-[72px] overflow-y-auto tabular-nums">
                     {deptChartData.slice(0, 8).map((entry, index) => (
                       <span key={entry.name} className="flex items-center gap-1 font-sans">
                         <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: COLORS[index % COLORS.length] }}></span>
@@ -4839,7 +5433,7 @@ export default function AdminPortal({
                       </span>
                     ))}
                     {deptChartData.length > 8 && (
-                      <span className="text-slate-400">และอื่น ๆ อีก {deptChartData.length - 8} สังกัด</span>
+                      <span className="text-[#64748B]">และอื่น ๆ อีก {deptChartData.length - 8} สังกัด</span>
                     )}
                   </div>
                 </div>
@@ -4848,17 +5442,17 @@ export default function AdminPortal({
           </div>
 
           {/* DETAILED STATISTICAL TABLE OF ALL COURSES (ดึงข้อมูล/วิเคราะห์สถิติต่อ) */}
-          <div className="bg-white border border-[#E2E8F0] p-6 rounded-2xl shadow-sm space-y-4">
+          <div className="bg-white border border-[#E9E4F5] p-6 rounded-3xl shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3">
-                <span className="w-9 h-9 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0 mt-0.5">
+                <span className="w-9 h-9 rounded-full bg-[#EDE9FE] text-[#5B21B6] flex items-center justify-center shrink-0 mt-0.5">
                   <FileSpreadsheet className="h-4 w-4" />
                 </span>
                 <div>
-                  <h3 className="text-base font-extrabold text-[#071A4B]">
+                  <h3 className="text-base font-extrabold text-[#2E1F47]">
                     ตารางวิเคราะห์สถิติสรุปผลดำเนินงานรายหลักสูตร (Courses Analytics Matrix)
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5 font-sans leading-relaxed">
+                  <p className="text-xs text-[#64748B] mt-0.5 font-sans leading-relaxed">
                     ตารางรายงานสรุปความพึงพอใจและอัตราเข้าเช็คอินของทุกหัวข้อ สามารถดึงข้อมูลดิบไปจัดพิมพ์หรือใช้วิเคราะห์ต่อยอดในโปรแกรมประมวลผลภายนอกได้
                   </p>
                 </div>
@@ -4866,17 +5460,17 @@ export default function AdminPortal({
               <button
                 type="button"
                 onClick={handleExportAllCoursesSummary}
-                className="px-4 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] font-bold rounded-full text-xs hover:bg-slate-50 flex items-center gap-1.5 transition self-start sm:self-auto cursor-pointer shadow-xs min-h-[40px]"
+                className="px-4 py-2 bg-[#F5F3FF] border border-[#DDD6FE] hover:border-[#7C3AED] text-[#5B21B6] font-bold rounded-full text-xs hover:bg-[#EDE9FE] flex items-center gap-1.5 transition self-start sm:self-auto cursor-pointer shadow-xs min-h-[40px]"
               >
-                <Download className="h-4 w-4 text-[#071A4B]" />
+                <Download className="h-4 w-4 text-[#7C3AED]" />
                 <span>ดาวน์โหลดข้อมูลภาพรวมสรุปทุกหลักสูตร (CSV)</span>
               </button>
             </div>
 
-            <div className="overflow-x-auto border border-[#E2E8F0] rounded-2xl">
+            <div className="overflow-x-auto border border-[#E9E4F5] rounded-2xl">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-[#F5F7FA] border-b border-[#E2E8F0] text-[#071A4B] font-bold font-sans">
+                  <tr className="bg-[#F5F3FF] border-b border-[#E9E4F5] text-[#2E1F47] font-bold font-sans">
                     <th className="p-3.5">หัวข้อหลักสูตรอบรมสัมมนา</th>
                     <th className="p-3.5 text-center">ผู้ลงทะเบียนสะสม</th>
                     <th className="p-3.5 text-center">ผู้เข้าร่วมเช็คอิน</th>
@@ -4887,19 +5481,19 @@ export default function AdminPortal({
                     <th className="p-3.5 text-center">จัดการดูสถิติ</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E8F0] text-slate-700 font-sans tabular-nums">
+                <tbody className="divide-y divide-[#F3EEFF] text-[#4C3575] font-sans tabular-nums">
                   {courses.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="p-6 text-center text-slate-400 italic">ยังไม่มีข้อมูลโครงการอบรมสัมมนาในระบบฐานข้อมูล</td>
+                      <td colSpan={8} className="p-6 text-center text-[#64748B] italic">ยังไม่มีข้อมูลโครงการอบรมสัมมนาในระบบฐานข้อมูล</td>
                     </tr>
                   ) : (
                     courses.map(c => {
-                      const courseRegs = registrations.filter(r => r.courseId === c.id);
+                      const courseRegs = genuineRegistrations.filter(r => r.courseId === c.id && isAttendingRegistration(r));
                       const total = courseRegs.length;
                       const presence = courseRegs.filter(r => r.checkedIn).length;
                       const rate = total > 0 ? Math.round((presence / total) * 100) : 0;
 
-                      const rated = courseRegs.filter(r => r.feedback && r.feedback.satisfaction);
+                      const rated = unifiedEvaluations.filter(r => r.courseId === c.id && r.feedback && r.feedback.satisfaction);
                       const avgSat = rated.length > 0
                         ? Number((rated.reduce((acc, curr) => acc + (curr.feedback?.satisfaction || 0), 0) / rated.length).toFixed(2))
                         : 0;
@@ -4908,12 +5502,12 @@ export default function AdminPortal({
                       const isCurrentSelected = selectedDashboardCourseId === c.id;
 
                       return (
-                        <tr key={c.id} className={`hover:bg-slate-50/70 transition-all ${isCurrentSelected ? 'bg-orange-50/60 font-medium' : ''}`}>
+                        <tr key={c.id} className={`hover:bg-[#FAF8F5] transition-all ${isCurrentSelected ? 'bg-[#FFF9F5] font-medium' : ''}`}>
                           <td className="p-3.5 max-w-xs sm:max-w-md truncate">
-                            <span className="font-extrabold text-[#071A4B] block leading-tight">{c.title}</span>
-                            <span className="text-[10px] text-slate-500 block mt-1">วิทยากร: {c.speaker} | วันจัด: {c.date}</span>
+                            <span className="font-extrabold text-[#2E1F47] block leading-tight">{c.title}</span>
+                            <span className="text-[10px] text-[#64748B] block mt-1">วิทยากร: {c.speaker} | วันจัด: {c.date}</span>
                           </td>
-                          <td className="p-3.5 text-center font-bold text-[#071A4B]">{total}{c.maxSeats ? ` / ${c.maxSeats}` : ''} ที่นั่ง</td>
+                          <td className="p-3.5 text-center font-bold text-[#2E1F47]">{total}{c.maxSeats ? ` / ${c.maxSeats}` : ''} ที่นั่ง</td>
                           <td className="p-3.5 text-center font-bold text-emerald-700">{presence} คน</td>
                           <td className="p-3.5 text-center">
                             <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
@@ -4924,11 +5518,11 @@ export default function AdminPortal({
                               {rate}%
                             </span>
                           </td>
-                          <td className="p-3.5 text-center text-slate-500">{rated.length} ฉบับ</td>
+                          <td className="p-3.5 text-center text-[#64748B]">{rated.length} ฉบับ</td>
                           <td className="p-3.5 text-center font-bold text-[#EA580C]">
                             {avgSat > 0 ? `★ ${avgSat}` : '-'}
                           </td>
-                          <td className="p-3.5 text-center font-bold text-[#071A4B]">
+                          <td className="p-3.5 text-center font-bold text-[#2E1F47]">
                             {avgSatPercent > 0 ? `${avgSatPercent}%` : '-'}
                           </td>
                           <td className="p-3.5 text-center">
@@ -4937,8 +5531,8 @@ export default function AdminPortal({
                               onClick={() => setSelectedDashboardCourseId(c.id)}
                               className={`px-3.5 py-1.5 text-[10px] font-bold rounded-full transition-all shadow-xs cursor-pointer min-h-[28px] border ${
                                 isCurrentSelected
-                                  ? 'bg-[#F97316] border-[#EA580C] text-white hover:bg-[#EA580C]'
-                                  : 'bg-white border-[#E2E8F0] text-[#071A4B] hover:bg-slate-50 hover:border-[#071A4B]'
+                                  ? 'bg-[#EA580C] border-[#EA580C] text-white hover:bg-[#C2410C]'
+                                  : 'bg-white border-[#DDD6FE] text-[#5B21B6] hover:bg-[#F5F3FF] hover:border-[#7C3AED]'
                               }`}
                             >
                               {isCurrentSelected ? 'กำลังวิเคราะห์' : 'เจาะลึกสถิติ'}
@@ -4954,17 +5548,17 @@ export default function AdminPortal({
           </div>
 
           {/* INDIVIDUAL TRACKING PLATFORM */}
-          <div className="bg-[#071A4B] text-white rounded-2xl p-6 md:p-8 relative overflow-hidden shadow-md border border-white/10 border-b-2 border-b-[#F97316]" id="individual-tracker-panel">
+          <div className="bg-gradient-to-br from-[#F5F3FF] via-white to-[#FFF4EC] text-[#2E1F47] rounded-3xl p-6 md:p-8 relative overflow-hidden shadow-xs border border-[#DDD6FE] border-b-2 border-b-[#FB923C]" id="individual-tracker-panel">
             <div className="relative z-10 w-full">
-              <span className="bg-[#0D2566] border border-white/15 text-orange-300 text-[10px] font-bold px-3.5 py-1 rounded-full uppercase tracking-[0.12em] flex items-center w-fit gap-2 mb-4">
-                <span className="inline-block w-3 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
-                <Sparkles className="h-3.5 w-3.5 text-[#F97316]" />
+              <span className="bg-white border border-[#FED7AA] text-[#9A3412] text-[10px] font-bold px-3.5 py-1 rounded-full uppercase tracking-[0.12em] flex items-center w-fit gap-2 mb-4">
+                <span className="inline-block w-3 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
+                <Sparkles className="h-3.5 w-3.5 text-[#EA580C]" />
                 Individual Tracking · ระบบสืบค้นประวัติรายบุคคล
               </span>
-              <h2 className="text-2xl font-extrabold tracking-tight text-white font-sans">
-                ตรวจจับแฟ้มผลการอบรม<span className="text-[#F97316]">บุคลากรรายบุคคล</span>
+              <h2 className="text-2xl font-extrabold tracking-tight text-[#2E1F47] font-sans">
+                ตรวจจับแฟ้มผลการอบรม<span className="text-[#7C3AED]">บุคลากรรายบุคคล</span>
               </h2>
-              <p className="text-slate-300 text-sm mt-1 max-w-xl font-sans">
+              <p className="text-[#4C3575] text-sm mt-1 max-w-xl font-sans">
                 กรอกรหัสบุคลากร หรืออีเมลบัญชีผู้ใช้ @bu.ac.th เพื่อเรียกดูรายงานสรุปชั่วโมงสะสมพร้อมแฟ้มประวัติ
               </p>
 
@@ -4975,15 +5569,15 @@ export default function AdminPortal({
                   placeholder="กรอกรหัสบุคลากร หรืออีเมล..."
                   value={trackerQuery}
                   onChange={(e) => setTrackerQuery(e.target.value)}
-                  className="flex-1 bg-[#0D2566] text-white placeholder-slate-400 border border-white/15 px-5 py-2.5 rounded-full text-xs focus:outline-none focus:border-[#F97316] font-sans font-medium"
+                  className="flex-1 bg-white text-[#2E1F47] placeholder-[#94A3B8] border border-[#DDD6FE] px-5 py-2.5 rounded-full text-xs focus:outline-none focus:border-[#7C3AED] font-sans font-medium"
                 />
                 <button
                   type="button"
                   onClick={handleTrackerSearch}
-                  className="pl-5 pr-2 py-1.5 bg-[#F97316] hover:bg-[#EA580C] text-white font-bold rounded-full text-xs transition shadow-sm min-h-[44px] flex items-center justify-center gap-2.5 cursor-pointer"
+                  className="pl-5 pr-2 py-1.5 bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold rounded-full text-xs transition shadow-sm min-h-[44px] flex items-center justify-center gap-2.5 cursor-pointer"
                 >
                   <span>สืบค้นประวัติ</span>
-                  <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                     <ArrowRight className="h-3.5 w-3.5" />
                   </span>
                 </button>
@@ -4991,44 +5585,48 @@ export default function AdminPortal({
 
               {/* TRACKER RESULT SECTION */}
               {trackerResult && (
-                <div className="mt-8 bg-[#0D2566] border border-white/15 p-6 rounded-2xl space-y-4">
+                <div className="mt-8 bg-white/95 border border-[#E9E4F5] p-6 rounded-3xl space-y-4 shadow-xs">
                   {trackerResult.person ? (
                     <div className="space-y-4">
-                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-white/10 pb-4">
+                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-[#F3EEFF] pb-4">
                         <div>
-                          <h3 className="text-lg font-bold text-white flex items-center gap-2.5">
-                            <span className="w-8 h-8 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                          <h3 className="text-lg font-bold text-[#2E1F47] flex items-center gap-2.5">
+                            <span className="w-8 h-8 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                               <Users className="h-4 w-4" />
                             </span>
                             <span>{trackerResult.person.name}</span>
                           </h3>
-                          <p className="text-xs text-slate-300 mt-1">{trackerResult.person.position} • {trackerResult.person.department}</p>
+                          <p className="text-xs text-[#64748B] mt-1">{trackerResult.person.position} • {trackerResult.person.department}</p>
                         </div>
                         <div className="text-left sm:text-right">
-                          <span className="text-xs font-mono font-bold bg-[#071A4B] px-3 py-1 rounded-full text-slate-200 border border-white/15 tabular-nums">
+                          <span className="text-xs font-mono font-bold bg-[#F5F3FF] px-3 py-1 rounded-full text-[#5B21B6] border border-[#DDD6FE] tabular-nums">
                             ID: {trackerResult.person.id}
                           </span>
-                          <p className="text-[11px] text-slate-300 font-mono mt-1.5">{trackerResult.person.email}</p>
+                          <p className="text-[11px] text-[#64748B] font-mono mt-1.5">{trackerResult.person.email}</p>
                         </div>
                       </div>
 
                       {/* Training footprint summary */}
                       {(() => {
-                        const attended = trackerResult.history.filter(h => h.registration.checkedIn);
-                        const totalHours = attended.length * 3;
+                        const attendingHistory = trackerResult.history.filter(h => isAttendingRegistration(h.registration));
+                        const attended = attendingHistory.filter(h => h.registration.checkedIn);
+                        const totalHours = attended.reduce(
+                          (sum, item) => sum + (Number(item.course.hours) > 0 ? Number(item.course.hours) : 3),
+                          0
+                        );
                         return (
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 tabular-nums">
-                            <div className="p-4 bg-[#071A4B] border border-white/10 rounded-xl">
-                              <p className="text-[10px] font-bold text-slate-300 uppercase">หลักสูตรลงทะเบียนทั้งหมด</p>
-                              <h4 className="text-xl font-black text-white mt-1 font-sans">{trackerResult.history.length} วิชา</h4>
+                            <div className="p-4 bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl">
+                              <p className="text-[10px] font-bold text-[#64748B] uppercase">หลักสูตรลงทะเบียนเข้าร่วม</p>
+                              <h4 className="text-xl font-black text-[#2E1F47] mt-1 font-sans">{attendingHistory.length} วิชา</h4>
                             </div>
-                            <div className="p-4 bg-[#071A4B] border border-white/10 rounded-xl">
-                              <p className="text-[10px] font-bold text-slate-300 uppercase">ผ่านการรับรองเข้าอบรมสำเร็จ</p>
-                              <h4 className="text-xl font-black text-emerald-400 mt-1 font-sans">{attended.length} วิชา</h4>
+                            <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-2xl">
+                              <p className="text-[10px] font-bold text-emerald-800 uppercase">ผ่านการรับรองเข้าอบรมสำเร็จ</p>
+                              <h4 className="text-xl font-black text-emerald-700 mt-1 font-sans">{attended.length} วิชา</h4>
                             </div>
-                            <div className="p-4 bg-gradient-to-br from-[#F97316] to-[#EA580C] border border-white/10 rounded-xl">
-                              <p className="text-[10px] font-bold text-orange-100 uppercase">ชั่วโมงวิชาการสะสมพัฒนาตนเอง</p>
-                              <h4 className="text-xl font-black text-white mt-1 font-sans">{totalHours} ชั่วโมง</h4>
+                            <div className="p-4 bg-[#FFF4EC] border border-[#FED7AA] rounded-2xl">
+                              <p className="text-[10px] font-bold text-[#9A3412] uppercase">ชั่วโมงวิชาการสะสมพัฒนาตนเอง</p>
+                              <h4 className="text-xl font-black text-[#EA580C] mt-1 font-sans">{totalHours} ชั่วโมง</h4>
                             </div>
                           </div>
                         );
@@ -5036,34 +5634,44 @@ export default function AdminPortal({
 
                       {/* History list of courses */}
                       <div className="space-y-2 pt-2">
-                        <p className="text-[10px] font-bold text-slate-300 uppercase tracking-wider font-sans">บันทึกประวัติการผ่านโครงการอบรมพัฒนา:</p>
+                        <p className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider font-sans">บันทึกประวัติการผ่านโครงการอบรมพัฒนา:</p>
                         {trackerResult.history.length === 0 ? (
-                          <p className="text-xs text-slate-300 italic font-sans">ไม่มีข้อมูลการลงทะเบียนในระบบ</p>
+                          <p className="text-xs text-[#64748B] italic font-sans">ไม่มีข้อมูลการลงทะเบียนในระบบ</p>
                         ) : (
-                          <div className="divide-y divide-white/10 max-h-60 overflow-y-auto pr-1">
-                            {trackerResult.history.map(({ course, registration }) => (
-                              <div key={registration.id} className="py-2.5 flex justify-between items-center text-xs gap-4">
-                                <div>
-                                  <p className="font-bold text-white font-sans">{course.title}</p>
-                                  <p className="text-slate-300 text-[11px] font-sans tabular-nums">วิทยากร: {course.speaker} • วันที่: {course.date}</p>
+                          <div className="divide-y divide-[#F3EEFF] max-h-60 overflow-y-auto pr-1">
+                            {trackerResult.history.map(({ course, registration }) => {
+                              const isDeclined = registration.attendanceStatus === 'declined';
+                              return (
+                                <div key={registration.id} className="py-2.5 flex justify-between items-center text-xs gap-4">
+                                  <div>
+                                    <p className="font-bold text-[#2E1F47] font-sans">{course.title}</p>
+                                    <p className="text-[#64748B] text-[11px] font-sans tabular-nums">วิทยากร: {course.speaker} • วันที่: {course.date}</p>
+                                    {isDeclined && registration.declineReason && (
+                                      <p className="text-[11px] text-rose-700 mt-0.5 font-medium">
+                                        เหตุผลที่ไม่สามารถเข้าร่วม: {registration.declineReason}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <div className="text-right shrink-0">
+                                    <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                      isDeclined
+                                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                        : registration.checkedIn 
+                                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' 
+                                        : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                    }`}>
+                                      {isDeclined ? 'แจ้งไม่สามารถเข้าร่วม' : (registration.checkedIn ? 'สำเร็จการอบรม' : 'ไม่ได้เช็คอิน')}
+                                    </span>
+                                  </div>
                                 </div>
-                                <div className="text-right shrink-0">
-                                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                                    registration.checkedIn 
-                                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' 
-                                      : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
-                                  }`}>
-                                    {registration.checkedIn ? 'สำเร็จการอบรม' : 'ไม่ได้เช็คอิน'}
-                                  </span>
-                                </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         )}
                       </div>
                     </div>
                   ) : (
-                    <div className="text-center py-4 text-slate-300 text-xs font-sans">
+                    <div className="text-center py-4 text-[#64748B] text-xs font-sans">
                       ไม่พบบุคลากรที่มีข้อมูลตรงกับ "{trackerQuery}" ในฐานข้อมูล
                     </div>
                   )}
@@ -5074,41 +5682,61 @@ export default function AdminPortal({
         </div>
       ) : activeTab === 'courses' ? (
         <div className="space-y-8" id="courses-tab-content">
-          
+          {courseToast && (
+            <div
+              className={`rounded-2xl px-4 py-3 text-xs font-bold border shadow-xs flex items-center justify-between gap-3 ${
+                courseToast.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-700'
+              }`}
+              role="status"
+            >
+              <span>{courseToast.message}</span>
+              <button
+                type="button"
+                onClick={() => setCourseToast(null)}
+                className="text-xs font-extrabold px-2 py-0.5 rounded-full hover:bg-black/5 cursor-pointer"
+                aria-label="ปิดการแจ้งเตือน"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           {/* Header of Courses page & Add New Course button */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-2xl border border-[#E2E8F0] border-b-2 border-b-[#F97316] shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-3xl border border-[#E9E4F5] border-b-2 border-b-[#FB923C] shadow-xs">
             <div className="flex items-start gap-3.5">
-              <span className="w-11 h-11 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+              <span className="w-11 h-11 rounded-full bg-[#EDE9FE] text-[#5B21B6] flex items-center justify-center shrink-0">
                 <Landmark className="h-5 w-5" />
               </span>
               <div>
                 <p className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-2">
-                  <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                  <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                   Course Administration
                 </p>
-                <h2 className="text-xl font-extrabold text-[#071A4B] mt-0.5">
-                  การจัดอบรม<span className="text-[#F97316]">และหลักสูตร</span>
+                <h2 className="text-xl font-extrabold text-[#2E1F47] mt-0.5">
+                  การจัดอบรม<span className="text-[#7C3AED]">และหลักสูตร</span>
                 </h2>
-                <p className="text-xs text-slate-500 mt-1 font-sans">ตั้งค่าเปิดปิดเช็คอิน จัดกลุ่มเป้าหมาย จัดการผู้เข้าอบรม และพิมพ์สถิติส่งออก</p>
+                <p className="text-xs text-[#64748B] mt-1 font-sans">ตั้งค่าเปิดปิดเช็คอิน จัดกลุ่มเป้าหมาย จัดการผู้เข้าอบรม และพิมพ์สถิติส่งออก</p>
               </div>
             </div>
             {!showCourseForm && !editingCourseId && (
               <button
                 onClick={() => {
-                  setCourseForm({
-                    title: '', speaker: '', date: '', time: '', location: '', description: '',
-                    posterUrl: '', qrOpened: false, qrOpenTime: '', qrCloseTime: '',
-                    registrationCloseTime: '', registeredCount: 0, targetPositions: [], targetPersonnelIds: [],
-                    customSurveyUrl: '', visible: true, maxSeats: undefined, archived: false, restrictToTargets: false
-                  });
+                  setCourseForm(createEmptyCourseForm());
+                  setCourseFormError(null);
+                  setPosterError(null);
+                  setBrokenFormPoster(false);
+                  setCustomTargetPosition('');
+                  setPersonnelSearchForTarget('');
                   setEditingCourseId(null);
                   setShowCourseForm(true);
                 }}
-                className="pl-5 pr-2 py-1.5 bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold rounded-full shadow-sm transition duration-150 flex items-center gap-2.5 min-h-[44px] cursor-pointer shrink-0"
+                className="pl-5 pr-2 py-1.5 bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-bold rounded-full shadow-sm transition duration-150 flex items-center gap-2.5 min-h-[44px] cursor-pointer shrink-0"
                 id="btn-add-course"
               >
                 <span>สร้างหลักสูตรอบรมใหม่</span>
-                <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                   <ArrowRight className="h-3.5 w-3.5" />
                 </span>
               </button>
@@ -5117,95 +5745,160 @@ export default function AdminPortal({
 
           {/* COURSE INTEGRATED CREATOR/EDIT FORM */}
           {(showCourseForm || editingCourseId) && (
-            <form onSubmit={handleSaveCourse} className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] p-6 rounded-2xl shadow-sm space-y-5 flex flex-col" id="form-course-admin">
-              <div className="flex items-center gap-3 pb-3 border-b border-[#E2E8F0]">
-                <div className="w-9 h-9 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+            <form onSubmit={handleSaveCourse} className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] p-6 rounded-3xl shadow-xs space-y-5 flex flex-col" id="form-course-admin">
+              <div className="flex items-center gap-3 pb-3 border-b border-[#E9E4F5]">
+                <div className="w-9 h-9 rounded-full bg-[#FFF4EC] border border-[#FED7AA] text-[#EA580C] flex items-center justify-center shrink-0">
                   <PlusCircle className="h-4 w-4" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-2">
-                    <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                    <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                     Course Builder
                   </span>
-                  <h3 className="text-base font-extrabold text-[#071A4B]">
+                  <h3 className="text-base font-extrabold text-[#2E1F47]">
                     {editingCourseId ? 'แก้ไขข้อมูลหลักสูตรอบรมชำนาญการ' : 'สร้างหลักสูตรอบรมใหม่'}
                   </h3>
                 </div>
               </div>
 
+              {courseFormError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded-2xl text-xs font-bold flex items-center justify-between gap-2">
+                  <span>⚠️ {courseFormError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCourseFormError(null)}
+                    className="text-rose-600 hover:text-rose-800 px-2 py-0.5 rounded-full cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
               {/* Grid Inputs for Course Details */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-sans">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 block">ชื่อหลักสูตรอบรม (Course Title) *</label>
+                  <label className="text-xs font-bold text-[#4C3575] block">ชื่อหลักสูตรอบรม (Course Title) *</label>
                   <input
                     type="text"
                     required
                     placeholder="เช่น AI in Higher Education Workshop"
                     value={courseForm.title || ''}
                     onChange={(e) => setCourseForm({...courseForm, title: e.target.value})}
-                    className="w-full bg-white border border-slate-200 px-3 py-2 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-orange-500"
+                    className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 block">วิทยากรเดี่ยว/คณะผู้บรรยาย (Speaker) *</label>
+                  <label className="text-xs font-bold text-[#4C3575] block">วิทยากรเดี่ยว/คณะผู้บรรยาย (Speaker) *</label>
                   <input
                     type="text"
                     required
                     placeholder="เช่น ดร. สมชาย รักดี"
                     value={courseForm.speaker || ''}
                     onChange={(e) => setCourseForm({...courseForm, speaker: e.target.value})}
-                    className="w-full bg-white border border-slate-200 px-3 py-2 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-orange-500"
+                    className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
+                  />
+                </div>
+
+                <div className="space-y-1.5 md:col-span-2">
+                  <label className="text-xs font-bold text-[#4C3575] block">รายละเอียดหลักสูตร / คำอธิบาย (Course Description)</label>
+                  <textarea
+                    rows={3}
+                    placeholder="ระบุวัตถุประสงค์ หัวข้อการเรียนรู้ กลุ่มเป้าหมาย หรือสิ่งที่ผู้เข้าอบรมจะได้รับ (แสดงผลบนการ์ดหลักสูตรหน้าแรก)..."
+                    value={courseForm.description || ''}
+                    onChange={(e) => setCourseForm({...courseForm, description: e.target.value})}
+                    className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] leading-relaxed"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 block">วันที่จัดโครงการ (Date) *</label>
+                  <label className="text-xs font-bold text-[#4C3575] block">วันที่เริ่มจัดโครงการ (Start Date) *</label>
                   <input
                     type="date"
                     required
                     value={courseForm.date || ''}
                     onChange={(e) => setCourseForm({...courseForm, date: e.target.value})}
-                    className="w-full bg-white border border-slate-200 px-3 py-2 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-orange-500"
+                    className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 block">เวลาจัดสัมมนา (Time) *</label>
+                  <label className="text-xs font-bold text-[#4C3575] block">วันที่สิ้นสุดโครงการ (End Date - กรณีจัดหลายวัน)</label>
+                  <input
+                    type="date"
+                    value={courseForm.endDate || ''}
+                    onChange={(e) => setCourseForm({...courseForm, endDate: e.target.value})}
+                    className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-[#4C3575] block">เวลาจัดสัมมนา (Time) *</label>
                   <input
                     type="text"
                     required
                     placeholder="เช่น 13:00 - 16:00"
                     value={courseForm.time || ''}
                     onChange={(e) => setCourseForm({...courseForm, time: e.target.value})}
-                    className="w-full bg-white border border-slate-200 px-3 py-2 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-orange-500"
+                    className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 block">สถานที่อบรมสัมมนา (Location) *</label>
+                  <label className="text-xs font-bold text-[#4C3575] block">จำนวนชั่วโมงอบรมสะสม (Training Hours)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    placeholder="เช่น 3 หรือ 6 (เว้นว่างไว้หากต้องการให้ระบบใช้ค่ามาตรฐาน 3 ชม.)"
+                    value={courseForm.hours === undefined ? '' : courseForm.hours}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? undefined : parseFloat(e.target.value);
+                      setCourseForm({...courseForm, hours: val !== undefined && !isNaN(val) ? val : undefined});
+                    }}
+                    className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-[#4C3575] block">สถานที่อบรมสัมมนา (Location) *</label>
                   <input
                     type="text"
                     required
                     placeholder="เช่น ห้องปทุมวัน หรือ Online Zoom"
                     value={courseForm.location || ''}
                     onChange={(e) => setCourseForm({...courseForm, location: e.target.value})}
-                    className="w-full bg-white border border-slate-200 px-3 py-2 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-orange-500"
+                    className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
-                <div className="space-y-1.5 font-sans">
-                  <label className="text-xs font-bold text-slate-600 block">ลิงก์โปสเตอร์/รูปภาพประกอบ (Poster URL / Image Upload)</label>
-                  <div className="flex flex-col gap-2 bg-slate-50 border border-slate-200 p-3 rounded-lg">
-                    <div className="flex gap-2">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-[#4C3575] block">ลิงก์ห้องเรียนออนไลน์ / เอกสารประกอบ (Online Meeting URL)</label>
+                  <input
+                    type="url"
+                    placeholder="https://zoom.us/j/... หรือ https://teams.microsoft.com/..."
+                    value={courseForm.meetingUrl || ''}
+                    onChange={(e) => setCourseForm({...courseForm, meetingUrl: e.target.value})}
+                    className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
+                  />
+                </div>
+
+                <div className="space-y-1.5 font-sans md:col-span-2">
+                  <label className="text-xs font-bold text-[#4C3575] block">ลิงก์โปสเตอร์/รูปภาพประกอบ (Poster URL / Image Upload)</label>
+                  <div className="flex flex-col gap-2.5 bg-[#FAF8F5] border border-[#E9E4F5] p-3.5 rounded-2xl">
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <div className="flex-1">
                         <input
                           type="text"
                           placeholder="วางลิงก์รูปภาพ หรือ อัปโหลดไฟล์รูปภาพด้านขวา"
                           value={courseForm.posterUrl?.startsWith('data:image/') ? '[รูปภาพที่อัปโหลดเข้าสู่คลาวด์แล้ว]' : (courseForm.posterUrl || '')}
-                          disabled={courseForm.posterUrl?.startsWith('data:image/')}
-                          onChange={(e) => setCourseForm({...courseForm, posterUrl: e.target.value})}
-                          className="w-full bg-white border border-slate-200 px-3 py-2 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-orange-500 disabled:bg-slate-100 disabled:text-slate-500"
+                          disabled={courseForm.posterUrl?.startsWith('data:image/') || posterUploading}
+                          onChange={(e) => {
+                            setPosterError(null);
+                            setBrokenFormPoster(false);
+                            setCourseForm({...courseForm, posterUrl: e.target.value});
+                          }}
+                          className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] disabled:bg-[#F5F3FF] disabled:text-[#64748B]"
                         />
                       </div>
                       <div className="relative">
@@ -5213,40 +5906,70 @@ export default function AdminPortal({
                           type="file"
                           accept="image/*"
                           onChange={handlePosterUpload}
+                          disabled={posterUploading}
                           className="hidden"
                           id="file-poster-upload"
                         />
                         <label
                           htmlFor="file-poster-upload"
-                          className="px-4 h-[34px] text-xs font-bold text-[#071A4B] bg-white border border-[#E2E8F0] hover:border-[#071A4B] hover:bg-slate-50 rounded-full cursor-pointer transition flex items-center gap-1.5 whitespace-nowrap"
+                          className={`px-4 h-[36px] text-xs font-bold text-[#5B21B6] bg-[#F5F3FF] border border-[#DDD6FE] hover:border-[#7C3AED] hover:bg-[#EDE9FE] rounded-full transition flex items-center gap-1.5 whitespace-nowrap ${
+                            posterUploading ? 'opacity-60 cursor-wait' : 'cursor-pointer'
+                          }`}
                         >
-                          <Upload className="w-3.5 h-3.5 text-[#EA580C]" />
-                          <span>อัปโหลดรูปภาพ</span>
+                          {posterUploading ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#7C3AED]" />
+                          ) : (
+                            <Upload className="w-3.5 h-3.5 text-[#EA580C]" />
+                          )}
+                          <span>{posterUploading ? 'กำลังบีบอัดรูปภาพ...' : 'อัปโหลดรูปภาพ (บีบอัดอัตโนมัติ)'}</span>
                         </label>
                       </div>
                     </div>
+
+                    {posterError && (
+                      <div className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-3 py-2 rounded-xl">
+                        ⚠️ {posterError}
+                      </div>
+                    )}
                     
                     {courseForm.posterUrl && (
-                      <div className="flex items-center gap-3 bg-white p-2 border border-[#E2E8F0] rounded-xl">
-                        <div className="w-12 h-16 border border-[#E2E8F0] rounded-lg bg-[#F5F7FA] flex-shrink-0 overflow-hidden relative flex items-center justify-center">
-                          <img 
-                            src={courseForm.posterUrl} 
-                            alt="Course Poster" 
-                            className="w-full h-full object-cover"
-                            referrerPolicy="no-referrer"
-                          />
+                      <div className="flex items-center gap-3 bg-white p-2.5 border border-[#E9E4F5] rounded-2xl">
+                        <div className="w-14 h-20 border border-[#E9E4F5] rounded-xl bg-[#F5F3FF] flex-shrink-0 overflow-hidden relative flex items-center justify-center">
+                          {!brokenFormPoster ? (
+                            <img 
+                              src={courseForm.posterUrl} 
+                              alt="Course Poster" 
+                              className="w-full h-full object-cover"
+                              referrerPolicy="no-referrer"
+                              onLoad={() => setBrokenFormPoster(false)}
+                              onError={() => setBrokenFormPoster(true)}
+                            />
+                          ) : (
+                            <div className="text-center px-1">
+                              <BookOpen className="w-4 h-4 text-[#7C3AED] mx-auto mb-0.5" />
+                              <span className="text-[8px] font-bold text-rose-600 block">โหลดไม่ขึ้น</span>
+                            </div>
+                          )}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-[10px] font-bold text-[#071A4B] truncate">
-                            {courseForm.posterUrl.startsWith('data:image/') ? 'รูปภาพอัปโหลด (Base64 JPEG)' : courseForm.posterUrl}
+                          <p className="text-[11px] font-bold text-[#2E1F47] truncate">
+                            {courseForm.posterUrl.startsWith('data:image/') ? 'รูปภาพอัปโหลด (บีบอัด JPEG เพื่อความเร็วแล้ว)' : courseForm.posterUrl}
                           </p>
-                          <p className="text-[9px] text-slate-400">
-                            {courseForm.posterUrl.startsWith('data:image/') ? 'บีบอัดเรียบร้อยเเล้วเพื่อประหยัดพื้นที่คลาวด์' : 'ลิงก์รูปภาพภายนอก'}
+                          <p className="text-[10px] text-[#64748B]">
+                            {brokenFormPoster
+                              ? 'ไม่สามารถโหลดพรีวิวจากลิงก์นี้ได้ กรุณาตรวจสอบ URL หรืออัปโหลดไฟล์แทน'
+                              : courseForm.posterUrl.startsWith('data:image/')
+                                ? 'ขนาดไฟล์ถูกบีบอัดให้เหมาะสมกับฐานข้อมูลเรียบร้อยแล้ว'
+                                : 'ลิงก์รูปภาพภายนอก'}
                           </p>
                         </div>
                         <button
                           type="button"
-                          onClick={() => setCourseForm({...courseForm, posterUrl: ''})}
+                          onClick={() => {
+                            setBrokenFormPoster(false);
+                            setPosterError(null);
+                            setCourseForm({...courseForm, posterUrl: ''});
+                          }}
                           className="text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-200 hover:bg-rose-100 px-3 py-1 rounded-full cursor-pointer transition"
                         >
                           ลบรูปภาพ
@@ -5257,17 +5980,17 @@ export default function AdminPortal({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 block">วันเวลาที่ปิดลงทะเบียนสิทธิ์ (Registration Close Time)</label>
+                  <label className="text-xs font-bold text-[#4C3575] block">วันเวลาที่ปิดลงทะเบียนสิทธิ์ (Registration Close Time)</label>
                   <input
                     type="datetime-local"
                     value={courseForm.registrationCloseTime || ''}
                     onChange={(e) => setCourseForm({...courseForm, registrationCloseTime: e.target.value})}
-                    className="w-full bg-white border border-slate-200 px-3 py-2 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-orange-500"
+                    className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
                 <div className="space-y-1.5 font-sans">
-                  <label className="text-xs font-bold text-slate-600 block">จำกัดจำนวนผู้ลงทะเบียน (Seat / Registration Limit)</label>
+                  <label className="text-xs font-bold text-[#4C3575] block">จำกัดจำนวนผู้ลงทะเบียน (Seat / Registration Limit)</label>
                   <input
                     type="number"
                     min="0"
@@ -5275,66 +5998,97 @@ export default function AdminPortal({
                     value={courseForm.maxSeats === undefined ? '' : courseForm.maxSeats}
                     onChange={(e) => {
                       const val = e.target.value === '' ? undefined : parseInt(e.target.value, 10);
-                      setCourseForm({...courseForm, maxSeats: val});
+                      setCourseForm({...courseForm, maxSeats: val !== undefined && !isNaN(val) ? val : undefined});
                     }}
-                    className="w-full bg-white border border-slate-200 px-3 py-2 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-orange-500"
+                    className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
                 <div className="space-y-1.5 font-sans">
-                  <label className="text-xs font-bold text-slate-600 block">การเปิดแสดงผลโครงการ (Course Visibility)</label>
-                  <div className="flex items-center gap-3 bg-slate-50 border border-slate-200 px-3 h-[38px] rounded-lg">
+                  <label className="text-xs font-bold text-[#4C3575] block">การเปิดแสดงผลโครงการ (Course Visibility)</label>
+                  <div className="flex items-center gap-3 bg-[#FAF8F5] border border-[#E9E4F5] px-3.5 h-[42px] rounded-xl">
                     <input
                       type="checkbox"
                       id="course-visibility"
                       checked={courseForm.visible !== false}
                       onChange={(e) => setCourseForm({...courseForm, visible: e.target.checked})}
-                      className="rounded border-slate-300 text-orange-600 focus:ring-orange-500 h-4.5 w-4.5 cursor-pointer"
+                      className="rounded border-[#DDD6FE] text-[#7C3AED] focus:ring-[#7C3AED] h-4.5 w-4.5 cursor-pointer"
                     />
-                    <label htmlFor="course-visibility" className="text-xs text-slate-700 font-bold cursor-pointer select-none">
+                    <label htmlFor="course-visibility" className="text-xs text-[#2E1F47] font-bold cursor-pointer select-none">
                       {courseForm.visible !== false ? '🟢 เปิดแสดงโครงการบนหน้าเว็บ' : '⚪ ซ่อนโครงการนี้ชั่วคราว'}
                     </label>
                   </div>
                 </div>
 
                 <div className="space-y-1.5 font-sans">
-                  <label className="text-xs font-bold text-slate-600 block">การจัดเก็บหลักสูตรที่อบรมเสร็จสิ้น (Archive Course)</label>
-                  <div className="flex items-center gap-3 bg-slate-50 border border-slate-200 px-3 h-[38px] rounded-lg">
-                    <input
-                      type="checkbox"
-                      id="course-archived"
-                      checked={courseForm.archived === true}
-                      onChange={(e) => setCourseForm({...courseForm, archived: e.target.checked})}
-                      className="rounded border-slate-300 text-orange-600 focus:ring-orange-500 h-4.5 w-4.5 cursor-pointer"
-                    />
-                    <label htmlFor="course-archived" className="text-xs text-slate-700 font-bold cursor-pointer select-none">
-                      {courseForm.archived === true ? '📦 จัดเก็บแล้ว (เก็บประวัติเพื่อดูย้อนหลัง)' : '🚀 เปิดดำเนินการอยู่ (Active)'}
-                    </label>
+                  <label className="text-xs font-bold text-[#4C3575] block">สถานะการจัดเก็บหลักสูตร (Course Status)</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCourseForm({...courseForm, archived: false})}
+                      className={`h-[42px] px-3 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                        courseForm.archived !== true
+                          ? 'bg-[#7C3AED] border-[#7C3AED] text-white shadow-xs'
+                          : 'bg-white border-[#DDD6FE] text-[#4C3575] hover:bg-[#F5F3FF]'
+                      }`}
+                    >
+                      <span>🚀 เปิดดำเนินการ (Active)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCourseForm({...courseForm, archived: true})}
+                      className={`h-[42px] px-3 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                        courseForm.archived === true
+                          ? 'bg-[#EA580C] border-[#EA580C] text-white shadow-xs'
+                          : 'bg-white border-[#DDD6FE] text-[#4C3575] hover:bg-[#FFF4EC]'
+                      }`}
+                    >
+                      <span>📦 จัดเก็บแล้ว (Archived)</span>
+                    </button>
                   </div>
                 </div>
 
-                <div className="space-y-1.5 font-sans col-span-1 sm:col-span-2">
-                  <label className="text-xs font-bold text-slate-600 block">ข้อกำหนดสิทธิ์ผู้ลงทะเบียนเรียน (Registration Eligibility Rule)</label>
-                  <div className="flex items-center gap-3 bg-slate-50 border border-slate-200 px-3 h-[38px] rounded-lg">
+                <div className="space-y-1.5 font-sans col-span-1 md:col-span-2">
+                  <label className="text-xs font-bold text-[#4C3575] block">ข้อกำหนดสิทธิ์ผู้ลงทะเบียนเรียน (Registration Eligibility Rule)</label>
+                  <div className="flex items-center gap-3 bg-[#FAF8F5] border border-[#E9E4F5] px-3.5 h-[42px] rounded-xl">
                     <input
                       type="checkbox"
                       id="course-restrict-to-targets"
                       checked={courseForm.restrictToTargets === true}
                       onChange={(e) => setCourseForm({...courseForm, restrictToTargets: e.target.checked})}
-                      className="rounded border-slate-300 text-orange-600 focus:ring-orange-500 h-4.5 w-4.5 cursor-pointer"
+                      className="rounded border-[#DDD6FE] text-[#7C3AED] focus:ring-[#7C3AED] h-4.5 w-4.5 cursor-pointer"
                     />
-                    <label htmlFor="course-restrict-to-targets" className="text-xs text-slate-700 font-bold cursor-pointer select-none">
+                    <label htmlFor="course-restrict-to-targets" className="text-xs text-[#2E1F47] font-bold cursor-pointer select-none">
                       {courseForm.restrictToTargets === true 
-                        ? '🔒 จำกัดสิทธิ์เฉพาะกลุ่มเป้าหมายที่เลือกเท่านั้น (เฉพาะผู้มีตำแหน่งงานหรือรายชื่อบุคลากรเป้าหมาย)' 
+                        ? '🔒 จำกัดสิทธิ์เฉพาะกลุ่มเป้าหมายที่เลือกเท่านั้น (เฉพาะตำแหน่งงาน หน่วยงาน/คณะ หรือรายชื่อที่กำหนด)' 
                         : '🔓 เปิดสาธารณะลงได้ทุกคน (ไม่จำกัดเฉพาะผู้ส่งเมลแจ้ง/รายชื่อที่เลือกไว้)'}
+                    </label>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 font-sans col-span-1 md:col-span-2" id="section-allow-decline-config">
+                  <label className="text-xs font-bold text-[#4C3575] block">ตัวเลือกแจ้งไม่สามารถเข้าร่วมอบรม (Decline with Reason)</label>
+                  <div className="flex items-start sm:items-center gap-3 bg-[#FAF8F5] border border-[#E9E4F5] px-3.5 py-2.5 rounded-xl">
+                    <input
+                      type="checkbox"
+                      id="course-allow-decline"
+                      checked={Boolean(courseForm.allowDecline)}
+                      onChange={(e) => setCourseForm({...courseForm, allowDecline: e.target.checked})}
+                      className="mt-0.5 sm:mt-0 rounded border-[#DDD6FE] text-[#EA580C] focus:ring-[#EA580C] h-4.5 w-4.5 cursor-pointer shrink-0"
+                    />
+                    <label htmlFor="course-allow-decline" className="text-xs text-[#2E1F47] font-bold cursor-pointer select-none leading-snug">
+                      <span>เปิดให้บุคลากรแจ้ง &quot;ไม่สามารถเข้าร่วมได้&quot; พร้อมระบุเหตุผล</span>
+                      <span className="block text-[11px] font-medium text-[#64748B] mt-0.5">
+                        เมื่อเปิดใช้งาน ผู้เข้าอบรมจะเห็นปุ่ม &quot;ไม่สามารถเข้าร่วมได้&quot; เพิ่มเติม และข้อมูลการแจ้งไม่เข้าร่วมจะไม่นับรวมในโควตาที่นั่งอบรม
+                      </span>
                     </label>
                   </div>
                 </div>
               </div>
 
               {/* Target Position Selector Container */}
-              <div className="space-y-2.5 pt-2 border-t border-slate-100 font-sans">
-                <label className="text-xs font-bold text-slate-600 block">กำหนดคุณลักษณะสิทธิ์เฉพาะ / คัดกรองเป้าหมายผู้เข้าร่วม *</label>
+              <div className="space-y-2.5 pt-2 border-t border-[#F3EEFF] font-sans">
+                <label className="text-xs font-bold text-[#4C3575] block">กำหนดคุณลักษณะสิทธิ์เฉพาะ / คัดกรองเป้าหมายผู้เข้าร่วม *</label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 pt-1 font-sans">
                   {PREDEFINED_POSITIONS.map((pos) => {
                     const isChecked = (courseForm.targetPositions || []).includes(pos);
@@ -5343,10 +6097,10 @@ export default function AdminPortal({
                     return (
                       <label
                         key={pos}
-                        className={`flex items-center justify-between p-3 rounded-xl border text-xs font-bold transition cursor-pointer select-none ${
+                        className={`flex items-center justify-between p-3 rounded-2xl border text-xs font-bold transition cursor-pointer select-none ${
                           isChecked
-                            ? 'bg-orange-50/60 border-[#EA580C] text-[#071A4B] shadow-xs'
-                            : 'bg-white border-[#E2E8F0] hover:bg-slate-50 text-slate-700'
+                            ? 'bg-[#FFF4EC] border-[#FB923C] text-[#2E1F47] shadow-xs'
+                            : 'bg-white border-[#E9E4F5] hover:bg-[#FAF8F5] text-[#4C3575]'
                         }`}
                       >
                         <div className="flex items-center gap-2">
@@ -5354,11 +6108,11 @@ export default function AdminPortal({
                             type="checkbox"
                             checked={isChecked}
                             onChange={() => handleToggleTargetPosition(pos)}
-                            className="rounded border-slate-300 text-[#EA580C] focus:ring-[#EA580C] h-4 w-4"
+                            className="rounded border-[#DDD6FE] text-[#EA580C] focus:ring-[#EA580C] h-4 w-4"
                           />
                           <span>{pos}</span>
                         </div>
-                        <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-extrabold tabular-nums ${isChecked ? 'bg-[#F97316] text-white' : 'bg-slate-100 text-slate-600'}`}>
+                        <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-extrabold tabular-nums ${isChecked ? 'bg-[#EA580C] text-white' : 'bg-[#F5F3FF] text-[#5B21B6]'}`}>
                           {personnelCount} คน
                         </span>
                       </label>
@@ -5367,18 +6121,18 @@ export default function AdminPortal({
                 </div>
 
                 {/* Custom Input Adding */}
-                <div className="flex gap-2 pt-2 border-t border-[#E2E8F0] items-center font-sans">
+                <div className="flex gap-2 pt-2 border-t border-[#F3EEFF] items-center font-sans">
                   <input
                     type="text"
                     placeholder="พิมพ์ตำแหน่งงานอื่น..."
                     value={customTargetPosition}
                     onChange={(e) => setCustomTargetPosition(e.target.value)}
-                    className="bg-white border border-[#E2E8F0] px-3 py-1.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                    className="bg-white border border-[#DDD6FE] px-3.5 py-1.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                   />
                   <button
                     type="button"
                     onClick={handleAddCustomTargetPosition}
-                    className="px-4 py-1.5 bg-[#071A4B] hover:bg-[#0D2566] text-white text-xs font-bold rounded-full transition cursor-pointer"
+                    className="px-4 py-1.5 bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-bold rounded-full transition cursor-pointer"
                   >
                     เพิ่มตำแหน่งกำหนดเอง
                   </button>
@@ -5386,15 +6140,15 @@ export default function AdminPortal({
 
                 {/* Highlight selected chips */}
                 {(courseForm.targetPositions || []).length > 0 && (
-                  <div className="pt-2 border-t border-[#E2E8F0] flex flex-wrap gap-1.5 items-center font-sans">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">ตำแหน่งที่กำหนดสิทธิ์ลงทะเบียนได้ขณะนี้:</span>
+                  <div className="pt-2 border-t border-[#F3EEFF] flex flex-wrap gap-1.5 items-center font-sans">
+                    <span className="text-[10px] uppercase font-bold text-[#64748B]">ตำแหน่งที่กำหนดสิทธิ์ลงทะเบียนได้ขณะนี้:</span>
                     {(courseForm.targetPositions || []).map(p => (
-                      <span key={p} className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-orange-50 text-[#EA580C] border border-orange-200 rounded-full text-[10px] font-bold">
+                      <span key={p} className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-[#FFF4EC] text-[#9A3412] border border-[#FED7AA] rounded-full text-[10px] font-bold">
                         <span>{p}</span>
                         <button
                           type="button"
                           onClick={() => handleToggleTargetPosition(p)}
-                          className="text-[#EA580C] hover:text-[#EA580C] font-bold focus:outline-none font-sans cursor-pointer"
+                          className="text-[#EA580C] hover:text-[#9A3412] font-bold focus:outline-none font-sans cursor-pointer"
                         >
                           ×
                         </button>
@@ -5403,9 +6157,86 @@ export default function AdminPortal({
                   </div>
                 )}
 
+                {/* Department / Faculty Target Filter */}
+                <div className="space-y-2.5 pt-3 border-t border-[#F3EEFF] font-sans">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[#2E1F47] block">
+                      🏢 คัดกรองเป้าหมายตามคณะ / หน่วยงาน (Target Departments / Faculties)
+                    </label>
+                    {(courseForm.targetDepartments || []).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCourseForm(prev => ({ ...prev, targetDepartments: [] }))}
+                        className="text-[10px] font-bold text-rose-600 hover:text-rose-800 cursor-pointer"
+                      >
+                        ล้างหน่วยงานทั้งหมด ({courseForm.targetDepartments?.length})
+                      </button>
+                    )}
+                  </div>
+
+                  {departmentOptions.length === 0 ? (
+                    <p className="text-[11px] text-[#64748B] italic bg-[#FAF8F5] border border-[#E9E4F5] rounded-xl px-3 py-2">
+                      ยังไม่มีข้อมูลสังกัด/หน่วยงานในฐานข้อมูลบุคลากร
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto p-2.5 bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl">
+                      {departmentOptions.map((dept, idx) => {
+                        const deptLabel = (dept.department || dept.name || '').trim() || `หน่วยงาน #${idx + 1}`;
+                        const isChecked = (courseForm.targetDepartments || []).includes(deptLabel);
+                        return (
+                          <label
+                            key={deptLabel}
+                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition select-none ${
+                              isChecked
+                                ? 'bg-[#EDE9FE] border-[#7C3AED] text-[#2E1F47]'
+                                : 'bg-white border-[#E9E4F5] hover:bg-[#F5F3FF] text-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => handleToggleTargetDepartment(deptLabel)}
+                                className="rounded border-[#DDD6FE] text-[#7C3AED] focus:ring-[#7C3AED] h-4 w-4 shrink-0"
+                              />
+                              <span
+                                className={`truncate ${isChecked ? 'text-[#2E1F47]' : 'text-slate-700'}`}
+                                title={deptLabel}
+                              >
+                                {deptLabel}
+                              </span>
+                            </div>
+                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold tabular-nums shrink-0 ${isChecked ? 'bg-[#7C3AED] text-white' : 'bg-[#F5F3FF] text-[#5B21B6]'}`}>
+                              {dept.count}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {(courseForm.targetDepartments || []).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 items-center pt-1">
+                      <span className="text-[10px] uppercase font-bold text-[#64748B]">หน่วยงานเป้าหมายที่เลือก:</span>
+                      {(courseForm.targetDepartments || []).map(dept => (
+                        <span key={dept} className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-[#F5F3FF] text-[#5B21B6] border border-[#DDD6FE] rounded-full text-[10px] font-bold">
+                          <span>{dept}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleTargetDepartment(dept)}
+                            className="text-[#7C3AED] hover:text-[#2E1F47] font-bold cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 {/* 👥 Specific Personnel Selection */}
-                <div className="space-y-2 pt-3 border-t border-[#E2E8F0] font-sans">
-                  <label className="text-xs font-bold text-[#071A4B] block flex items-center gap-1.5">
+                <div className="space-y-2 pt-3 border-t border-[#F3EEFF] font-sans">
+                  <label className="text-xs font-bold text-[#2E1F47] block flex items-center gap-1.5">
                     <span>👥 กำหนดรายชื่อบุคคลอบรมผ่านเกณฑ์ / ได้รับสิทธิ์ลงทะเบียนเฉพาะบุคคล (เจาะจงเฉพาะรายชื่อ)</span>
                   </label>
                   
@@ -5415,13 +6246,13 @@ export default function AdminPortal({
                       placeholder="ค้นหาชื่อ รหัสพนักงาน แผนก หรืออีเมล เพื่อเลือกเฉพาะบุคคล..."
                       value={personnelSearchForTarget}
                       onChange={(e) => setPersonnelSearchForTarget(e.target.value)}
-                      className="flex-1 bg-white border border-[#E2E8F0] px-3 py-1.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                      className="flex-1 bg-white border border-[#DDD6FE] px-3.5 py-1.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     />
                     {personnelSearchForTarget && (
                       <button
                         type="button"
                         onClick={() => setPersonnelSearchForTarget('')}
-                        className="px-3.5 py-1.5 text-[10px] font-bold text-[#071A4B] border border-[#E2E8F0] rounded-full hover:bg-slate-50 cursor-pointer transition"
+                        className="px-3.5 py-1.5 text-[10px] font-bold text-[#5B21B6] border border-[#DDD6FE] rounded-full hover:bg-[#F5F3FF] cursor-pointer transition"
                       >
                         ล้างคำค้น
                       </button>
@@ -5430,7 +6261,7 @@ export default function AdminPortal({
 
                   {/* Search Results Dropdown List */}
                   {personnelSearchForTarget.trim().length > 0 && (
-                    <div className="max-h-48 overflow-y-auto border border-[#E2E8F0] bg-white rounded-xl divide-y divide-slate-100 shadow-sm">
+                    <div className="max-h-48 overflow-y-auto border border-[#E9E4F5] bg-white rounded-2xl divide-y divide-[#F3EEFF] shadow-xs">
                       {(() => {
                         const query = personnelSearchForTarget.toLowerCase().trim();
                         const filtered = personnel.filter(p => 
@@ -5442,16 +6273,16 @@ export default function AdminPortal({
                         );
 
                         if (filtered.length === 0) {
-                          return <div className="p-3 text-center text-xs text-slate-400 font-medium">ไม่พบข้อมูลบุคลากรที่ค้นหา</div>;
+                          return <div className="p-3 text-center text-xs text-[#64748B] font-medium">ไม่พบข้อมูลบุคลากรที่ค้นหา</div>;
                         }
 
                         return filtered.map(p => {
                           const isAlreadyAdded = (courseForm.targetPersonnelIds || []).includes(p.id);
                           return (
-                            <div key={p.id} className="p-2.5 flex items-center justify-between hover:bg-slate-50 text-xs font-sans">
+                            <div key={p.id} className="p-2.5 flex items-center justify-between hover:bg-[#FAF8F5] text-xs font-sans">
                               <div>
-                                <p className="font-bold text-[#071A4B]">{p.name} <span className="text-slate-400 font-normal font-mono">({p.id})</span></p>
-                                <p className="text-[10px] text-slate-500">{p.position} • {p.department}</p>
+                                <p className="font-bold text-[#2E1F47]">{p.name} <span className="text-[#64748B] font-normal font-mono">({p.id})</span></p>
+                                <p className="text-[10px] text-[#64748B]">{p.position} • {p.department}</p>
                               </div>
                               {isAlreadyAdded ? (
                                 <span className="text-[10px] px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full font-bold">เพิ่มแล้ว</span>
@@ -5459,7 +6290,7 @@ export default function AdminPortal({
                                 <button
                                   type="button"
                                   onClick={() => handleAddTargetPersonnel(p.id)}
-                                  className="px-3 py-1 bg-[#F97316] hover:bg-[#EA580C] text-white font-bold rounded-full text-[10px] transition cursor-pointer"
+                                  className="px-3 py-1 bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold rounded-full text-[10px] transition cursor-pointer"
                                 >
                                   + เพิ่มรายชื่อ
                                 </button>
@@ -5473,9 +6304,9 @@ export default function AdminPortal({
 
                   {/* Selected Specific Personnel Chips */}
                   {(courseForm.targetPersonnelIds || []).length > 0 && (
-                    <div className="bg-[#F5F7FA] border border-[#E2E8F0] rounded-xl p-3 space-y-2 font-sans">
-                      <div className="flex justify-between items-center pb-1.5 border-b border-[#E2E8F0]">
-                        <span className="text-[10px] uppercase font-extrabold text-slate-500 tabular-nums">รายชื่อบุคคลที่กำหนดสิทธิ์เฉพาะ ({courseForm.targetPersonnelIds?.length} ท่าน):</span>
+                    <div className="bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl p-3 space-y-2 font-sans">
+                      <div className="flex justify-between items-center pb-1.5 border-b border-[#E9E4F5]">
+                        <span className="text-[10px] uppercase font-extrabold text-[#64748B] tabular-nums">รายชื่อบุคคลที่กำหนดสิทธิ์เฉพาะ ({courseForm.targetPersonnelIds?.length} ท่าน):</span>
                         <button
                           type="button"
                           onClick={() => setCourseForm(prev => ({ ...prev, targetPersonnelIds: [] }))}
@@ -5488,15 +6319,15 @@ export default function AdminPortal({
                         {courseForm.targetPersonnelIds?.map(id => {
                           const p = personnel.find(x => x.id === id);
                           return (
-                            <div key={id} className="flex items-center justify-between bg-white border border-[#E2E8F0] px-2.5 py-1.5 rounded-xl text-xs">
+                            <div key={id} className="flex items-center justify-between bg-white border border-[#E9E4F5] px-2.5 py-1.5 rounded-xl text-xs">
                               <div className="min-w-0 pr-2">
-                                <p className="font-bold text-[#071A4B] truncate">{p ? p.name : 'ไม่พบรายชื่อในระบบ'}</p>
-                                <p className="text-[9px] text-slate-400 font-medium truncate tabular-nums">{id} {p ? `• ${p.position}` : ''}</p>
+                                <p className="font-bold text-[#2E1F47] truncate">{p ? p.name : 'ไม่พบรายชื่อในระบบ'}</p>
+                                <p className="text-[9px] text-[#64748B] font-medium truncate tabular-nums">{id} {p ? `• ${p.position}` : ''}</p>
                               </div>
                               <button
                                 type="button"
                                 onClick={() => handleRemoveTargetPersonnel(id)}
-                                className="text-slate-400 hover:text-rose-600 font-bold p-0.5 cursor-pointer transition text-sm"
+                                className="text-[#64748B] hover:text-rose-600 font-bold p-0.5 cursor-pointer transition text-sm"
                                 title="นำชื่อออก"
                               >
                                 ×
@@ -5510,26 +6341,263 @@ export default function AdminPortal({
                 </div>
               </div>
 
+              {/* Pre-Registration Notice & Questions Configuration */}
+              <div className="bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl p-5 space-y-4 font-sans" id="section-pre-registration-config">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E9E4F5]">
+                  <div>
+                    <h4 className="text-xs font-extrabold text-[#2E1F47] flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-full bg-[#FFF4EC] border border-[#FED7AA] text-[#EA580C] flex items-center justify-center shrink-0 text-xs">
+                        📋
+                      </span>
+                      <span>ข้อความแจ้งเตือนและคำถามบังคับตอบก่อนลงทะเบียน</span>
+                    </h4>
+                    <p className="text-[11px] text-[#64748B] mt-1 font-medium">
+                      เปิดใช้งานเพื่อให้ผู้เข้าอบรมอ่านเงื่อนไขและตอบคำถามก่อนกดปุ่มยืนยันการลงทะเบียนเฉพาะหลักสูตรนี้
+                    </p>
+                  </div>
 
+                  <label className="inline-flex items-center gap-2.5 bg-white border border-[#DDD6FE] px-3.5 py-2 rounded-full cursor-pointer select-none shrink-0 shadow-2xs">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(courseForm.requirePreQuestions)}
+                      onChange={(e) => setCourseForm(prev => ({ ...prev, requirePreQuestions: e.target.checked }))}
+                      className="rounded text-[#EA580C] focus:ring-[#EA580C] h-4 w-4 cursor-pointer"
+                      id="toggle-require-pre-questions"
+                    />
+                    <span className={`text-xs font-bold ${courseForm.requirePreQuestions ? 'text-[#EA580C]' : 'text-[#4C3575]'}`}>
+                      {courseForm.requirePreQuestions ? 'เปิดใช้งาน (Active)' : 'ปิดใช้งาน'}
+                    </span>
+                  </label>
+                </div>
+
+                {courseForm.requirePreQuestions && (
+                  <div className="space-y-4 animate-in fade-in duration-150">
+                    {/* Notice Textarea & Ack Checkbox */}
+                    <div className="bg-white border border-[#E9E4F5] rounded-2xl p-4 space-y-3">
+                      <div className="space-y-1">
+                        <label className="text-xs font-bold text-[#2E1F47] block">
+                          ข้อความแจ้งเตือน / เงื่อนไขก่อนลงทะเบียน (Pre-registration Notice)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={courseForm.preRegistrationNotice || ''}
+                          onChange={(e) => setCourseForm(prev => ({ ...prev, preRegistrationNotice: e.target.value }))}
+                          placeholder="เช่น กรุณาเตรียมโน้ตบุ๊กส่วนตัวมาในวันอบรม หรือการอบรมนี้จำกัดเฉพาะผู้ที่สามารถเข้าร่วมได้ครบทั้ง 2 วัน..."
+                          className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-3 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
+                          id="input-pre-registration-notice"
+                        />
+                      </div>
+
+                      <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(courseForm.requireNoticeAck)}
+                          onChange={(e) => setCourseForm(prev => ({ ...prev, requireNoticeAck: e.target.checked }))}
+                          className="rounded text-[#EA580C] focus:ring-[#EA580C] h-4 w-4 cursor-pointer"
+                          id="checkbox-require-notice-ack"
+                        />
+                        <span className="text-xs font-bold text-[#2E1F47]">
+                          บังคับให้ผู้เข้าอบรมติ๊กช่อง "ข้าพเจ้ารับทราบและยอมรับเงื่อนไขข้างต้น" ก่อนยืนยันลงทะเบียน
+                        </span>
+                      </label>
+                    </div>
+
+                    {/* Dynamic Pre-Questions Builder */}
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-[#2E1F47]">
+                          รายการคำถามก่อนลงทะเบียน ({(courseForm.preQuestions || []).length} ข้อ)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const newId = `preq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                            const newQ: RegistrationQuestion = {
+                              id: newId,
+                              question: '',
+                              type: 'text',
+                              required: true
+                            };
+                            setCourseForm(prev => ({
+                              ...prev,
+                              preQuestions: [...(prev.preQuestions || []), newQ]
+                            }));
+                          }}
+                          className="px-3.5 py-1.5 bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-bold rounded-full transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                          id="btn-add-pre-question"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>เพิ่มคำถาม</span>
+                        </button>
+                      </div>
+
+                      {(courseForm.preQuestions || []).length === 0 ? (
+                        <div className="bg-white border border-dashed border-[#DDD6FE] rounded-2xl p-4 text-center text-xs text-[#64748B]">
+                          ยังไม่มีคำถามเพิ่มเติม กดปุ่ม "+ เพิ่มคำถาม" ด้านบนหากต้องการสอบถามข้อมูลเพิ่มเติมจากผู้สมัคร
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {(courseForm.preQuestions || []).map((q, qIdx) => {
+                            const draftOptionsText = preQuestionOptionsDraft[q.id] ?? (q.options || []).join(', ');
+                            const parsedPreviewOpts = draftOptionsText.split(',').map(s => s.trim()).filter(Boolean);
+                            return (
+                              <div key={q.id} className="bg-white border border-[#DDD6FE] rounded-2xl p-4 space-y-3 shadow-2xs">
+                                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#F3EEFF]">
+                                  <span className="text-[11px] font-extrabold text-[#5B21B6] bg-[#F5F3FF] px-2.5 py-0.5 rounded-full">
+                                    คำถามข้อที่ {qIdx + 1}
+                                  </span>
+                                  <div className="flex items-center gap-3">
+                                    <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2E1F47] cursor-pointer select-none">
+                                      <input
+                                        type="checkbox"
+                                        checked={q.required}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked;
+                                          setCourseForm(prev => ({
+                                            ...prev,
+                                            preQuestions: (prev.preQuestions || []).map(item =>
+                                              item.id === q.id ? { ...item, required: checked } : item
+                                            )
+                                          }));
+                                        }}
+                                        className="rounded text-[#EA580C] focus:ring-[#EA580C] h-3.5 w-3.5 cursor-pointer"
+                                      />
+                                      <span>บังคับตอบ (Required)</span>
+                                    </label>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCourseForm(prev => ({
+                                          ...prev,
+                                          preQuestions: (prev.preQuestions || []).filter(item => item.id !== q.id)
+                                        }));
+                                        setPreQuestionOptionsDraft(prev => {
+                                          const next = { ...prev };
+                                          delete next[q.id];
+                                          return next;
+                                        });
+                                      }}
+                                      className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-full transition cursor-pointer"
+                                      title="ลบคำถามนี้"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                  <div className="md:col-span-2 space-y-1">
+                                    <label className="text-[10px] font-bold text-[#64748B] block">หัวข้อคำถาม *</label>
+                                    <input
+                                      type="text"
+                                      value={q.question}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setCourseForm(prev => ({
+                                          ...prev,
+                                          preQuestions: (prev.preQuestions || []).map(item =>
+                                            item.id === q.id ? { ...item, question: val } : item
+                                          )
+                                        }));
+                                      }}
+                                      placeholder="เช่น ท่านมีความต้องการอาหารประเภทใด หรือข้อเสนอแนะเบื้องต้น..."
+                                      className="w-full bg-[#FAF8F5] border border-[#DDD6FE] px-3 py-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
+                                    />
+                                  </div>
+
+                                  <div className="space-y-1">
+                                    <label className="text-[10px] font-bold text-[#64748B] block">รูปแบบคำตอบ</label>
+                                    <select
+                                      value={q.type}
+                                      onChange={(e) => {
+                                        const nextType = e.target.value as 'text' | 'textarea' | 'select';
+                                        setCourseForm(prev => ({
+                                          ...prev,
+                                          preQuestions: (prev.preQuestions || []).map(item =>
+                                            item.id === q.id
+                                              ? {
+                                                  ...item,
+                                                  type: nextType,
+                                                  ...(nextType === 'select' ? { options: item.options || [] } : {})
+                                                }
+                                              : item
+                                          )
+                                        }));
+                                      }}
+                                      className="w-full bg-[#FAF8F5] border border-[#DDD6FE] px-3 py-2 rounded-xl text-xs font-bold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
+                                    >
+                                      <option value="text">ข้อความสั้น (Text)</option>
+                                      <option value="textarea">ข้อความยาว (Textarea)</option>
+                                      <option value="select">ตัวเลือก (Select Dropdown)</option>
+                                    </select>
+                                  </div>
+                                </div>
+
+                                {q.type === 'select' && (
+                                  <div className="space-y-1.5 pt-1">
+                                    <label className="text-[10px] font-bold text-[#64748B] block">
+                                      ตัวเลือกคำตอบ (คั่นแต่ละตัวเลือกด้วยเครื่องหมายจุลภาค , ) *
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={draftOptionsText}
+                                      onChange={(e) => {
+                                        const rawVal = e.target.value;
+                                        setPreQuestionOptionsDraft(prev => ({ ...prev, [q.id]: rawVal }));
+                                        const parsed = rawVal.split(',').map(s => s.trim()).filter(Boolean);
+                                        setCourseForm(prev => ({
+                                          ...prev,
+                                          preQuestions: (prev.preQuestions || []).map(item =>
+                                            item.id === q.id ? { ...item, options: parsed } : item
+                                          )
+                                        }));
+                                      }}
+                                      placeholder="เช่น อาหารทั่วไป, มังสวิรัติ, อิสลาม (ฮาลาล)"
+                                      className="w-full bg-[#FAF8F5] border border-[#DDD6FE] px-3 py-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
+                                    />
+                                    {parsedPreviewOpts.length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5 pt-1">
+                                        {parsedPreviewOpts.map((opt, optIdx) => (
+                                          <span key={optIdx} className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#F5F3FF] text-[#5B21B6] border border-[#DDD6FE]">
+                                            {opt}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {/* Save/Cancel Buttons */}
-              <div className="flex gap-2.5 pt-3 border-t border-[#E2E8F0] font-sans justify-end">
+              <div className="flex gap-2.5 pt-3 border-t border-[#E9E4F5] font-sans justify-end">
                 <button
                   type="button"
                   onClick={() => {
                     setShowCourseForm(false);
                     setEditingCourseId(null);
+                    setPreQuestionOptionsDraft({});
+                    setCourseFormError('');
+                    setPosterError('');
                   }}
-                  className="px-5 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] hover:bg-slate-50 text-[#071A4B] text-xs font-bold rounded-full transition duration-150 cursor-pointer min-h-[40px]"
+                  className="px-5 py-2 bg-white border border-[#DDD6FE] hover:border-[#7C3AED] hover:bg-[#F5F3FF] text-[#5B21B6] text-xs font-bold rounded-full transition duration-150 cursor-pointer min-h-[40px]"
                 >
                   ยกเลิก
                 </button>
                 <button
                   type="submit"
-                  className="pl-5 pr-2 py-1.5 bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold rounded-full shadow-sm transition duration-150 flex items-center gap-2.5 cursor-pointer min-h-[40px]"
+                  disabled={posterUploading}
+                  className="pl-5 pr-2 py-1.5 bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-50 text-white text-xs font-bold rounded-full shadow-sm transition duration-150 flex items-center gap-2.5 cursor-pointer min-h-[40px]"
                 >
                   <span>{editingCourseId ? 'อัปเดตหลักสูตร' : 'บันทึกการสร้าง'}</span>
-                  <span className="w-6 h-6 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                  <span className="w-6 h-6 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                     <ArrowRight className="h-3.5 w-3.5" />
                   </span>
                 </button>
@@ -5551,12 +6619,12 @@ export default function AdminPortal({
                   }}
                   className={`px-4 py-2 text-xs font-bold rounded-full border transition duration-150 flex items-center gap-2 cursor-pointer tabular-nums ${
                     courseFilter === 'active'
-                      ? 'bg-[#071A4B] border-[#071A4B] text-white shadow-xs'
-                      : 'bg-white border-[#E2E8F0] text-[#071A4B] hover:border-[#071A4B] hover:bg-slate-50'
+                      ? 'bg-[#7C3AED] border-[#7C3AED] text-white shadow-xs'
+                      : 'bg-white border-[#DDD6FE] text-[#4C3575] hover:border-[#7C3AED] hover:bg-[#F5F3FF]'
                   }`}
                 >
                   <span>เปิดดำเนินการอยู่ (Active)</span>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${courseFilter === 'active' ? 'bg-[#F97316] text-white' : 'bg-slate-100 text-slate-700'}`}>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${courseFilter === 'active' ? 'bg-white text-[#5B21B6]' : 'bg-[#F5F3FF] text-[#5B21B6]'}`}>
                     {courses.filter(c => !c.archived).length}
                   </span>
                 </button>
@@ -5569,12 +6637,12 @@ export default function AdminPortal({
                   }}
                   className={`px-4 py-2 text-xs font-bold rounded-full border transition duration-150 flex items-center gap-2 cursor-pointer tabular-nums ${
                     courseFilter === 'archived'
-                      ? 'bg-[#071A4B] border-[#071A4B] text-white shadow-xs'
-                      : 'bg-white border-[#E2E8F0] text-[#071A4B] hover:border-[#071A4B] hover:bg-slate-50'
+                      ? 'bg-[#7C3AED] border-[#7C3AED] text-white shadow-xs'
+                      : 'bg-white border-[#DDD6FE] text-[#4C3575] hover:border-[#7C3AED] hover:bg-[#F5F3FF]'
                   }`}
                 >
                   <span>จัดเก็บแล้ว (Archived)</span>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${courseFilter === 'archived' ? 'bg-[#F97316] text-white' : 'bg-slate-100 text-slate-700'}`}>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${courseFilter === 'archived' ? 'bg-white text-[#5B21B6]' : 'bg-[#F5F3FF] text-[#5B21B6]'}`}>
                     {courses.filter(c => c.archived).length}
                   </span>
                 </button>
@@ -5587,48 +6655,52 @@ export default function AdminPortal({
                   }}
                   className={`px-4 py-2 text-xs font-bold rounded-full border transition duration-150 flex items-center gap-2 cursor-pointer tabular-nums ${
                     courseFilter === 'all'
-                      ? 'bg-[#071A4B] border-[#071A4B] text-white shadow-xs'
-                      : 'bg-white border-[#E2E8F0] text-[#071A4B] hover:border-[#071A4B] hover:bg-slate-50'
+                      ? 'bg-[#7C3AED] border-[#7C3AED] text-white shadow-xs'
+                      : 'bg-white border-[#DDD6FE] text-[#4C3575] hover:border-[#7C3AED] hover:bg-[#F5F3FF]'
                   }`}
                 >
                   <span>ทั้งหมด (All)</span>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${courseFilter === 'all' ? 'bg-[#F97316] text-white' : 'bg-slate-100 text-slate-700'}`}>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${courseFilter === 'all' ? 'bg-white text-[#5B21B6]' : 'bg-[#F5F3FF] text-[#5B21B6]'}`}>
                     {courses.length}
                   </span>
                 </button>
               </div>
 
               {filteredCoursesForAdmin.length === 0 ? (
-                <div className="text-center py-14 px-6 bg-white rounded-2xl border border-[#E2E8F0] font-sans shadow-sm">
+                <div className="text-center py-14 px-6 bg-white rounded-3xl border border-[#E9E4F5] font-sans shadow-xs">
                   {courseFilter === 'archived' ? (
                     <div className="max-w-md mx-auto space-y-2">
-                      <div className="w-11 h-11 rounded-full bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto mb-3">
+                      <div className="w-11 h-11 rounded-full bg-[#FFF4EC] border border-[#FED7AA] text-[#EA580C] flex items-center justify-center mx-auto mb-3">
                         <Archive className="h-5 w-5" />
                       </div>
-                      <p className="text-sm font-extrabold text-[#071A4B]">ยังไม่มีหลักสูตรที่จัดเก็บ (Archived)</p>
-                      <p className="text-xs text-slate-500 leading-relaxed">
+                      <p className="text-sm font-extrabold text-[#2E1F47]">ยังไม่มีหลักสูตรที่จัดเก็บ (Archived)</p>
+                      <p className="text-xs text-[#64748B] leading-relaxed">
                         เมื่อคุณกดจัดเก็บหลักสูตรที่อบรมเสร็จสิ้นแล้ว รายการจะถูกย้ายมาเก็บไว้ที่นี่เพื่อความเป็นระเบียบและค้นหาดูประวัติย้อนหลังได้ง่าย
                       </p>
                     </div>
                   ) : courseFilter === 'active' ? (
-                    <p className="text-xs text-slate-500 font-medium">ไม่พบหลักสูตรปกติที่กำลังดำเนินการอบรมขณะนี้</p>
+                    <p className="text-xs text-[#64748B] font-medium">ไม่พบหลักสูตรปกติที่กำลังดำเนินการอบรมขณะนี้</p>
                   ) : (
-                    <p className="text-xs text-slate-500 font-medium">ไม่พบหลักสูตรอบรมในระบบขณะนี้ กรุณากด "สร้างหลักสูตรอบรมใหม่"</p>
+                    <p className="text-xs text-[#64748B] font-medium">ไม่พบหลักสูตรอบรมในระบบขณะนี้ กรุณากด "สร้างหลักสูตรอบรมใหม่"</p>
                   )}
                 </div>
               ) : (
                 <div className="space-y-4">
                   {filteredCoursesForAdmin.map(course => {
                     const isExpanded = expandedCourseId === course.id;
-                    const matchedRegs = registrations.filter(r => r.courseId === course.id);
-                    const registeredLength = matchedRegs.length;
-                    const checkedInLength = matchedRegs.filter(r => r.checkedIn).length;
+                    const matchedRegs = genuineRegistrations.filter(r => r.courseId === course.id);
+                    const attendingRegs = matchedRegs.filter(isAttendingRegistration);
+                    const declinedRegs = matchedRegs.filter(r => !isAttendingRegistration(r));
+                    const registeredLength = attendingRegs.length;
+                    const declinedLength = declinedRegs.length;
+                    const checkedInLength = attendingRegs.filter(r => r.checkedIn).length;
                     const attendanceRateCourse = registeredLength > 0 ? Math.round((checkedInLength / registeredLength) * 100) : 0;
                     const filteredParticipants = matchedRegs.filter(reg => {
-                      if (course.archived === true) {
-                        if (archivedRosterFilter === 'checkedIn' && !reg.checkedIn) return false;
-                        if (archivedRosterFilter === 'pending' && reg.checkedIn) return false;
-                      }
+                      const isAttending = isAttendingRegistration(reg);
+                      if (archivedRosterFilter === 'attending' && !isAttending) return false;
+                      if (archivedRosterFilter === 'checkedIn' && (!isAttending || !reg.checkedIn)) return false;
+                      if (archivedRosterFilter === 'pending' && (!isAttending || reg.checkedIn)) return false;
+                      if (archivedRosterFilter === 'declined' && isAttending) return false;
                       const p = personnel.find(x => (reg.personnelId && x.id === reg.personnelId) || (reg.email && x.email && x.email.toLowerCase() === reg.email.toLowerCase()));
                       const name = p?.name || reg.name || '';
                       const email = p?.email || reg.email || '';
@@ -5648,12 +6720,13 @@ export default function AdminPortal({
 
                     // Compute invitation target list
                     const targetList = personnel.filter(p => {
-                      const posMatch = (course.targetPositions || []).includes(p.position);
+                      const posMatch = (course.targetPositions || []).some(pos => matchPosition(p.position || '', pos));
+                      const deptMatch = (course.targetDepartments || []).includes(p.department);
                       const idMatch = (course.targetPersonnelIds || []).includes(p.id);
-                      return posMatch || idMatch;
+                      return posMatch || deptMatch || idMatch;
                     });
                     const registeredTargetsCount = targetList.filter(p =>
-                      registrations.some(r => r.courseId === course.id && (r.email.toLowerCase() === p.email.toLowerCase() || r.personnelId === p.id))
+                      genuineRegistrations.some(r => r.courseId === course.id && (r.email.toLowerCase() === p.email.toLowerCase() || r.personnelId === p.id))
                     ).length;
                     const filteredTargetList = targetList.filter(p =>
                       p.name.toLowerCase().includes(participantSearchTerm.toLowerCase()) ||
@@ -5667,51 +6740,51 @@ export default function AdminPortal({
                       return (
                         <div
                           key={course.id}
-                          className="bg-white border border-[#E2E8F0] hover:border-[#071A4B]/30 rounded-2xl p-5 shadow-xs transition duration-150 flex flex-col gap-4 font-sans"
+                          className="bg-white border border-[#E9E4F5] hover:border-[#C4B5FD] rounded-3xl p-5 shadow-xs transition duration-150 flex flex-col gap-4 font-sans"
                           id={`course-card-${course.id}`}
                         >
                           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
                             {/* Left: Thumbnail Poster + Summary Metadata */}
                             <div className="flex items-start gap-4 flex-1 min-w-0">
-                              <div className="w-16 h-22 sm:w-20 sm:h-24 rounded-xl overflow-hidden border border-[#E2E8F0] shrink-0 bg-[#F5F7FA] shadow-xs">
+                              <div className="w-16 h-22 sm:w-20 sm:h-24 rounded-2xl overflow-hidden border border-[#E9E4F5] shrink-0 bg-[#F5F3FF] shadow-xs">
                                 {hasValidPoster && course.posterUrl ? (
-                                  <img
-                                    src={course.posterUrl}
-                                    alt={course.title}
-                                    className="w-full h-full object-cover"
+                                  <img 
+                                    src={course.posterUrl} 
+                                    alt={course.title} 
+                                    className="w-full h-full object-cover" 
                                     referrerPolicy="no-referrer"
                                     onError={() =>
                                       setBrokenCoursePosterIds(prev => ({ ...prev, [course.id]: true }))
                                     }
                                   />
                                 ) : (
-                                  <div className="w-full h-full bg-gradient-to-br from-[#071A4B] to-[#0D2566] text-white flex flex-col items-center justify-center p-1.5 text-center">
-                                    <BookOpen className="h-4 w-4 text-[#F97316] mb-1" />
-                                    <span className="text-[9px] font-extrabold tracking-wider uppercase text-white/90">BU</span>
+                                  <div className="w-full h-full bg-[#EDE9FE] text-[#5B21B6] flex flex-col items-center justify-center p-1.5 text-center">
+                                    <BookOpen className="h-4 w-4 text-[#EA580C] mb-1" />
+                                    <span className="text-[9px] font-extrabold tracking-wider uppercase text-[#5B21B6]">BU</span>
                                   </div>
                                 )}
                               </div>
 
                               <div className="flex-1 min-w-0 space-y-1.5">
                                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs tabular-nums">
-                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap shrink-0">
-                                    <Archive className="w-3 h-3 text-amber-600" />
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FFF4EC] text-[#9A3412] border border-[#FED7AA] whitespace-nowrap shrink-0">
+                                    <Archive className="w-3 h-3 text-[#EA580C]" />
                                     <span>จัดเก็บแล้ว / ปิดรับสมัคร</span>
                                   </span>
-                                  <span className="text-slate-600 font-medium inline-flex items-center gap-1">
-                                    <Calendar className="w-3.5 h-3.5 text-[#F97316]" />
-                                    <span>{course.date || '-'}</span>
+                                  <span className="text-[#4C3575] font-medium inline-flex items-center gap-1">
+                                    <Calendar className="w-3.5 h-3.5 text-[#EA580C]" />
+                                    <span>{course.date || '-'}{course.endDate ? ` – ${course.endDate}` : ''}</span>
                                   </span>
-                                  <span className="text-slate-300" aria-hidden="true">·</span>
-                                  <span className="text-slate-600 font-medium inline-flex items-center gap-1">
-                                    <Clock className="w-3.5 h-3.5 text-slate-400" />
-                                    <span>{course.time || '-'} น.</span>
+                                  <span className="text-[#DDD6FE]" aria-hidden="true">·</span>
+                                  <span className="text-[#4C3575] font-medium inline-flex items-center gap-1">
+                                    <Clock className="w-3.5 h-3.5 text-[#7C3AED]" />
+                                    <span>{course.time || '-'} น.{course.hours ? ` (${course.hours} ชม.)` : ''}</span>
                                   </span>
                                   {course.location && (
                                     <>
-                                      <span className="text-slate-300" aria-hidden="true">·</span>
-                                      <span className="text-slate-600 font-medium inline-flex items-center gap-1 truncate max-w-[260px]" title={course.location}>
-                                        <MapPin className="w-3.5 h-3.5 text-[#071A4B] shrink-0" />
+                                      <span className="text-[#DDD6FE]" aria-hidden="true">·</span>
+                                      <span className="text-[#4C3575] font-medium inline-flex items-center gap-1 truncate max-w-[260px]" title={course.location}>
+                                        <MapPin className="w-3.5 h-3.5 text-[#5B21B6] shrink-0" />
                                         <span className="truncate">{course.location}</span>
                                       </span>
                                     </>
@@ -5719,33 +6792,59 @@ export default function AdminPortal({
                                 </div>
 
                                 <h3
-                                  className="font-extrabold text-[#071A4B] text-base md:text-lg leading-snug line-clamp-2"
+                                  className="font-extrabold text-[#2E1F47] text-base md:text-lg leading-snug line-clamp-2"
                                   id={`card-title-${course.id}`}
                                 >
                                   {course.title}
                                 </h3>
 
-                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 pt-0.5 tabular-nums">
+                                {course.description && (
+                                  <p className="text-xs text-[#64748B] line-clamp-2 leading-relaxed">{course.description}</p>
+                                )}
+
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#4C3575] pt-0.5 tabular-nums">
                                   <span>
-                                    วิทยากร: <strong className="text-[#071A4B] font-semibold">{course.speaker || '-'}</strong>
+                                    วิทยากร: <strong className="text-[#2E1F47] font-semibold">{course.speaker || '-'}</strong>
                                   </span>
-                                  <span className="text-slate-300" aria-hidden="true">|</span>
+                                  <span className="text-[#DDD6FE]" aria-hidden="true">|</span>
                                   <span>
-                                    ผู้ลงทะเบียน: <strong className="text-[#071A4B] font-bold">{registeredLength}{course.maxSeats ? ` / ${course.maxSeats}` : ''} คน</strong>
+                                    ผู้ลงทะเบียน: <strong className="text-[#2E1F47] font-bold">{registeredLength}{course.maxSeats ? ` / ${course.maxSeats}` : ''} คน</strong>
                                   </span>
-                                  <span className="text-slate-300" aria-hidden="true">|</span>
+                                  <span className="text-[#DDD6FE]" aria-hidden="true">|</span>
                                   <span>
-                                    เช็คอินแล้ว: <strong className="text-emerald-700 font-bold">{checkedInLength} คน</strong>
+                                    เช็คอินแล้ว: <strong className="text-emerald-700">{checkedInLength} คน</strong>
                                     {registeredLength > 0 && (
-                                      <span className="text-slate-400 ml-1">({attendanceRateCourse}%)</span>
+                                      <span className="text-[#64748B] ml-1">({attendanceRateCourse}%)</span>
                                     )}
                                   </span>
+                                  {(declinedLength > 0 || course.allowDecline) && (
+                                    <>
+                                      <span className="text-[#DDD6FE]" aria-hidden="true">|</span>
+                                      <span>
+                                        แจ้งไม่เข้าร่วม: <strong className="text-rose-700 font-bold">{declinedLength} คน</strong>
+                                      </span>
+                                    </>
+                                  )}
+                                  {course.meetingUrl && (
+                                    <>
+                                      <span className="text-[#DDD6FE]" aria-hidden="true">|</span>
+                                      <a
+                                        href={course.meetingUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-[#7C3AED] font-bold hover:underline inline-flex items-center gap-1"
+                                      >
+                                        <Globe className="w-3 h-3" />
+                                        <span>ลิงก์ห้องเรียนออนไลน์ ↗</span>
+                                      </a>
+                                    </>
+                                  )}
                                 </div>
                               </div>
                             </div>
 
                             {/* Right: Clean Compact Action Buttons */}
-                            <div className="flex flex-wrap items-center justify-start xl:justify-end gap-2 shrink-0 pt-3 xl:pt-0 border-t xl:border-t-0 border-[#E2E8F0]">
+                            <div className="flex flex-wrap items-center justify-start xl:justify-end gap-2 shrink-0 pt-3 xl:pt-0 border-t xl:border-t-0 border-[#F3EEFF]">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -5755,8 +6854,8 @@ export default function AdminPortal({
                                 }}
                                 className={`px-4 py-2 text-xs font-bold rounded-full transition duration-150 inline-flex items-center justify-center gap-1.5 min-h-[40px] cursor-pointer whitespace-nowrap shrink-0 border ${
                                   isExpanded
-                                    ? 'bg-[#071A4B] border-[#071A4B] text-white shadow-xs'
-                                    : 'bg-[#FFF8F6] border-[#F97316]/40 text-[#EA580C] hover:bg-[#F97316] hover:text-white hover:border-[#F97316]'
+                                    ? 'bg-[#7C3AED] border-[#7C3AED] text-white shadow-xs'
+                                    : 'bg-[#FFF4EC] border-[#FED7AA] text-[#9A3412] hover:bg-[#EA580C] hover:text-white hover:border-[#EA580C]'
                                 }`}
                                 id={`btn-toggle-roster-${course.id}`}
                                 aria-expanded={isExpanded}
@@ -5778,33 +6877,44 @@ export default function AdminPortal({
                                 type="button"
                                 onClick={() => handleToggleArchive(course)}
                                 disabled={togglingArchiveId === course.id}
-                                className="px-3.5 py-2 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-full transition duration-150 inline-flex items-center justify-center gap-1.5 min-h-[40px] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                                className="px-3.5 py-2 text-xs font-bold text-[#9A3412] bg-[#FFF4EC] border border-[#FED7AA] hover:bg-[#FFE8D6] rounded-full transition duration-150 inline-flex items-center justify-center gap-1.5 min-h-[40px] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
                                 id={`btn-toggle-archive-${course.id}`}
                                 title="กู้คืนหลักสูตร / ยกเลิกการจัดเก็บ"
                               >
                                 {togglingArchiveId === course.id ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-700" />
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#EA580C]" />
                                 ) : (
-                                  <RotateCcw className="h-3.5 w-3.5 text-amber-700" />
+                                  <RotateCcw className="h-3.5 w-3.5 text-[#EA580C]" />
                                 )}
                                 <span>{togglingArchiveId === course.id ? 'กำลังกู้คืน...' : 'ยกเลิกการจัดเก็บ'}</span>
                               </button>
 
                               <button
                                 type="button"
+                                onClick={() => handleDuplicateCourse(course)}
+                                className="px-3.5 py-2 text-xs font-bold text-[#5B21B6] bg-[#F5F3FF] border border-[#DDD6FE] hover:border-[#7C3AED] hover:bg-[#EDE9FE] rounded-full transition duration-150 inline-flex items-center justify-center gap-1.5 min-h-[40px] cursor-pointer whitespace-nowrap shrink-0"
+                                id={`btn-duplicate-course-${course.id}`}
+                                title="คัดลอกโครงสร้างหลักสูตรเพื่อเปิดรุ่นใหม่"
+                              >
+                                <Copy className="h-3.5 w-3.5 text-[#7C3AED]" />
+                                <span>คัดลอกหลักสูตร</span>
+                              </button>
+
+                              <button
+                                type="button"
                                 onClick={() => handleExportCourseData(course)}
-                                className="px-3.5 py-2 text-xs font-bold text-[#071A4B] bg-white border border-[#E2E8F0] hover:border-[#071A4B] hover:bg-slate-50 rounded-full transition duration-150 inline-flex items-center justify-center gap-1.5 min-h-[40px] cursor-pointer whitespace-nowrap shrink-0"
+                                className="px-3.5 py-2 text-xs font-bold text-[#4C3575] bg-white border border-[#DDD6FE] hover:border-[#7C3AED] hover:bg-[#F5F3FF] rounded-full transition duration-150 inline-flex items-center justify-center gap-1.5 min-h-[40px] cursor-pointer whitespace-nowrap shrink-0"
                                 id={`btn-export-course-${course.id}`}
                                 title="ส่งออกข้อมูลผู้เข้าอบรมเป็นไฟล์ CSV"
                               >
-                                <Download className="h-3.5 w-3.5 text-[#071A4B]" />
+                                <Download className="h-3.5 w-3.5 text-[#7C3AED]" />
                                 <span>ส่งออก CSV</span>
                               </button>
 
                               <button
                                 type="button"
                                 onClick={() => handleEditCourse(course)}
-                                className="px-3.5 py-2 text-xs font-bold text-[#071A4B] bg-white border border-[#E2E8F0] hover:border-[#071A4B] hover:bg-slate-50 rounded-full transition duration-150 inline-flex items-center justify-center gap-1.5 min-h-[40px] cursor-pointer whitespace-nowrap shrink-0"
+                                className="px-3.5 py-2 text-xs font-bold text-[#2E1F47] bg-white border border-[#DDD6FE] hover:border-[#7C3AED] hover:bg-[#F5F3FF] rounded-full transition duration-150 inline-flex items-center justify-center gap-1.5 min-h-[40px] cursor-pointer whitespace-nowrap shrink-0"
                                 id={`btn-edit-course-${course.id}`}
                               >
                                 <Edit className="h-3.5 w-3.5 text-[#EA580C]" />
@@ -5825,42 +6935,57 @@ export default function AdminPortal({
 
                           {/* On-Demand Expanded Participant Roster (Searchable & Scrollable, Manual Add Form Hidden) */}
                           {isExpanded && (
-                            <div className="pt-4 border-t border-[#E2E8F0] space-y-3" id={`archived-roster-${course.id}`}>
+                            <div className="pt-4 border-t border-[#F3EEFF] space-y-3" id={`archived-roster-${course.id}`}>
                               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 tabular-nums">
-                                  <span className="font-extrabold text-[#071A4B]">
-                                    รายชื่อผู้เข้าอบรม ({filteredParticipants.length} / {registeredLength} คน)
+                                <div className="flex flex-wrap items-center gap-2 text-xs text-[#4C3575] tabular-nums">
+                                  <span className="font-extrabold text-[#2E1F47]">
+                                    แสดง {filteredParticipants.length} รายการ (ลงทะเบียนเข้าร่วม {registeredLength} คน)
                                   </span>
-                                  <span className="text-slate-300" aria-hidden="true">·</span>
+                                  <span className="text-[#DDD6FE]" aria-hidden="true">·</span>
                                   <span>
                                     เช็คอินแล้ว <strong className="text-emerald-700">{checkedInLength}</strong>
                                   </span>
-                                  <span className="text-slate-300" aria-hidden="true">·</span>
+                                  <span className="text-[#DDD6FE]" aria-hidden="true">·</span>
                                   <span>
                                     ยังไม่เช็คอิน <strong className="text-[#EA580C]">{registeredLength - checkedInLength}</strong>
+                                  </span>
+                                  <span className="text-[#DDD6FE]" aria-hidden="true">·</span>
+                                  <span>
+                                    แจ้งไม่เข้าร่วม <strong className="text-rose-700">{declinedLength}</strong>
                                   </span>
                                 </div>
 
                                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                                  <div className="inline-flex items-center gap-1 p-1 bg-[#F5F7FA] border border-[#E2E8F0] rounded-full self-start sm:self-auto">
+                                  <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#FAF8F5] border border-[#E9E4F5] rounded-full self-start sm:self-auto">
                                     <button
                                       type="button"
                                       onClick={() => setArchivedRosterFilter('all')}
                                       className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                                         archivedRosterFilter === 'all'
-                                          ? 'bg-[#071A4B] text-white'
-                                          : 'text-slate-600 hover:text-[#071A4B]'
+                                          ? 'bg-[#7C3AED] text-white'
+                                          : 'text-[#4C3575] hover:text-[#2E1F47]'
                                       }`}
                                     >
-                                      ทั้งหมด
+                                      ทั้งหมด ({matchedRegs.length})
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setArchivedRosterFilter('attending')}
+                                      className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                                        archivedRosterFilter === 'attending'
+                                          ? 'bg-[#7C3AED] text-white'
+                                          : 'text-[#4C3575] hover:text-[#2E1F47]'
+                                      }`}
+                                    >
+                                      ลงทะเบียน ({registeredLength})
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => setArchivedRosterFilter('checkedIn')}
                                       className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                                         archivedRosterFilter === 'checkedIn'
-                                          ? 'bg-[#071A4B] text-white'
-                                          : 'text-slate-600 hover:text-[#071A4B]'
+                                          ? 'bg-[#7C3AED] text-white'
+                                          : 'text-[#4C3575] hover:text-[#2E1F47]'
                                       }`}
                                     >
                                       เช็คอินแล้ว
@@ -5870,35 +6995,46 @@ export default function AdminPortal({
                                       onClick={() => setArchivedRosterFilter('pending')}
                                       className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                                         archivedRosterFilter === 'pending'
-                                          ? 'bg-[#071A4B] text-white'
-                                          : 'text-slate-600 hover:text-[#071A4B]'
+                                          ? 'bg-[#7C3AED] text-white'
+                                          : 'text-[#4C3575] hover:text-[#2E1F47]'
                                       }`}
                                     >
                                       ยังไม่เช็คอิน
                                     </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setArchivedRosterFilter('declined')}
+                                      className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                                        archivedRosterFilter === 'declined'
+                                          ? 'bg-rose-600 text-white'
+                                          : 'text-rose-700 hover:bg-rose-50'
+                                      }`}
+                                    >
+                                      ไม่เข้าร่วม ({declinedLength})
+                                    </button>
                                   </div>
 
                                   <div className="relative min-w-[230px]">
-                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#64748B]" />
                                     <input
                                       type="text"
                                       placeholder="ค้นหาชื่อ / รหัส / อีเมล / หน่วยงาน..."
                                       value={participantSearchTerm}
                                       onChange={(e) => setParticipantSearchTerm(e.target.value)}
-                                      className="w-full bg-white border border-[#E2E8F0] text-xs pl-8 pr-3 h-9 rounded-full focus:outline-none focus:border-[#F97316] font-medium text-[#071A4B]"
+                                      className="w-full bg-white border border-[#DDD6FE] text-xs pl-8 pr-3 h-9 rounded-full focus:outline-none focus:border-[#7C3AED] font-medium text-[#2E1F47]"
                                     />
                                   </div>
                                 </div>
                               </div>
 
                               {filteredParticipants.length === 0 ? (
-                                <div className="text-center py-8 text-slate-500 bg-[#F5F7FA] border border-[#E2E8F0] rounded-xl text-xs font-medium">
+                                <div className="text-center py-8 text-[#64748B] bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl text-xs font-medium">
                                   ไม่พบรายชื่อผู้ลงทะเบียน/ผู้เข้าอบรมที่ตรงกับเงื่อนไขการค้นหา
                                 </div>
                               ) : (
-                                <div className="max-h-[420px] overflow-y-auto overflow-x-auto border border-[#E2E8F0] rounded-xl bg-white">
-                                  <table className="w-full border-collapse text-left text-xs text-slate-600">
-                                    <thead className="sticky top-0 z-10 bg-[#F5F7FA] border-b border-[#E2E8F0] text-[#071A4B] font-bold text-[11px]">
+                                <div className="max-h-[420px] overflow-y-auto overflow-x-auto border border-[#E9E4F5] rounded-2xl bg-white">
+                                  <table className="w-full border-collapse text-left text-xs text-[#4C3575]">
+                                    <thead className="sticky top-0 z-10 bg-[#F5F3FF] border-b border-[#E9E4F5] text-[#2E1F47] font-bold text-[11px]">
                                       <tr>
                                         <th className="py-2.5 px-3 pl-4 w-12">#</th>
                                         <th className="py-2.5 px-3">รหัสบุคลากร</th>
@@ -5906,11 +7042,18 @@ export default function AdminPortal({
                                         <th className="py-2.5 px-3">ตำแหน่ง</th>
                                         <th className="py-2.5 px-3">อีเมลติดต่อ</th>
                                         <th className="py-2.5 px-3">หน่วยงาน / หลักสูตร</th>
+                                        {(course.preQuestions || []).map((pq, pqIdx) => (
+                                          <th key={pq.id} className="py-2.5 px-3 text-[#EA580C] max-w-[180px]" title={pq.question}>
+                                            <span className="line-clamp-2">{pq.question || `คำถาม #${pqIdx + 1}`}</span>
+                                          </th>
+                                        ))}
+                                        <th className="py-2.5 px-3 text-center">สถานะการเข้าร่วม</th>
+                                        <th className="py-2.5 px-3">เหตุผลที่ไม่สามารถเข้าร่วม</th>
                                         <th className="py-2.5 px-3 text-center">สถานะเช็คอิน</th>
                                         <th className="py-2.5 px-3 text-right pr-4">จัดการ</th>
                                       </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-[#E2E8F0]/70">
+                                    <tbody className="divide-y divide-[#F3EEFF]">
                                       {filteredParticipants.map((participant, idx) => {
                                         const p = personnel.find(
                                           x =>
@@ -5923,41 +7066,69 @@ export default function AdminPortal({
                                         const displayEmail = p?.email || participant.email || '-';
                                         const displayDept = p?.department || participant.department || '-';
                                         const displayCurriculum = getDisplayCurriculum(p?.curriculum, displayDept);
+                                        const isAttending = isAttendingRegistration(participant);
 
                                         return (
-                                          <tr key={participant.id} className="hover:bg-[#F5F7FA] transition">
-                                            <td className="py-2.5 px-3 pl-4 text-slate-400 font-mono tabular-nums">{idx + 1}</td>
-                                            <td className="py-2.5 px-3 font-bold text-[#071A4B] font-mono tabular-nums whitespace-nowrap">{displayId}</td>
-                                            <td className="py-2.5 px-3 font-bold text-[#071A4B] whitespace-nowrap">{displayName}</td>
-                                            <td className="py-2.5 px-3 text-slate-600">{displayPosition}</td>
-                                            <td className="py-2.5 px-3 text-slate-500 font-mono">{displayEmail}</td>
-                                            <td className="py-2.5 px-3 text-slate-600">
-                                              <div className="font-medium text-[#071A4B]">{displayDept}</div>
+                                          <tr key={participant.id} className={`transition ${!isAttending ? 'bg-rose-50/40 hover:bg-rose-50/70' : 'hover:bg-[#FAF8F5]'}`}>
+                                            <td className="py-2.5 px-3 pl-4 text-[#64748B] font-mono tabular-nums">{idx + 1}</td>
+                                            <td className="py-2.5 px-3 font-bold text-[#2E1F47] font-mono tabular-nums whitespace-nowrap">{displayId}</td>
+                                            <td className="py-2.5 px-3 font-bold text-[#2E1F47] whitespace-nowrap">{displayName}</td>
+                                            <td className="py-2.5 px-3 text-[#4C3575]">{displayPosition}</td>
+                                            <td className="py-2.5 px-3 text-[#64748B] font-mono">{displayEmail}</td>
+                                            <td className="py-2.5 px-3 text-[#4C3575]">
+                                              <div className="font-medium text-[#2E1F47]">{displayDept}</div>
                                               {displayCurriculum && displayCurriculum !== displayDept && (
                                                 <div className="text-[11px] text-[#EA580C] truncate max-w-[220px]" title={displayCurriculum}>
                                                   {displayCurriculum}
                                                 </div>
                                               )}
                                             </td>
+                                            {(course.preQuestions || []).map((pq) => (
+                                              <td key={pq.id} className="py-2.5 px-3 text-[#2E1F47] max-w-[200px]">
+                                                <span className="whitespace-normal break-words text-[11px]">
+                                                  {participant.preAnswers?.[pq.id] || '-'}
+                                                </span>
+                                              </td>
+                                            ))}
                                             <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                                              <button
-                                                type="button"
-                                                onClick={() => handleToggleCheckInManual(participant)}
-                                                className={`px-2.5 py-1 rounded-full font-bold text-[10px] transition border cursor-pointer ${
-                                                  participant.checkedIn
-                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                                    : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                                                }`}
-                                              >
-                                                {participant.checkedIn ? 'เช็คอินแล้ว' : 'ยังไม่เช็คอิน'}
-                                              </button>
+                                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                                                isAttending
+                                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                                              }`}>
+                                                {isAttending ? 'เข้าร่วม' : 'ไม่สามารถเข้าร่วม'}
+                                              </span>
+                                            </td>
+                                            <td className="py-2.5 px-3 text-[#4C3575] max-w-[220px]">
+                                              <span className="whitespace-normal break-words text-[11px] text-rose-800">
+                                                {!isAttending && participant.declineReason ? participant.declineReason : '-'}
+                                              </span>
+                                            </td>
+                                            <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                              {!isAttending ? (
+                                                <span className="px-2.5 py-1 rounded-full font-bold text-[10px] bg-slate-100 text-slate-500 border border-slate-200">
+                                                  งดเข้าร่วม
+                                                </span>
+                                              ) : (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleToggleCheckInManual(participant)}
+                                                  className={`px-2.5 py-1 rounded-full font-bold text-[10px] transition border cursor-pointer ${
+                                                    participant.checkedIn
+                                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                                      : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                                  }`}
+                                                >
+                                                  {participant.checkedIn ? 'เช็คอินแล้ว' : 'ยังไม่เช็คอิน'}
+                                                </button>
+                                              )}
                                             </td>
                                             <td className="py-2.5 px-3 text-right pr-4 whitespace-nowrap">
                                               <div className="flex gap-1.5 justify-end">
                                                 <button
                                                   type="button"
                                                   onClick={() => handleStartEditRegistration(participant)}
-                                                  className="px-2.5 py-1 bg-white border border-[#E2E8F0] text-[#071A4B] hover:border-[#071A4B] hover:bg-slate-50 rounded-full text-[10px] font-bold cursor-pointer transition"
+                                                  className="px-2.5 py-1 bg-white border border-[#DDD6FE] text-[#5B21B6] hover:border-[#7C3AED] hover:bg-[#F5F3FF] rounded-full text-[10px] font-bold cursor-pointer transition"
                                                 >
                                                   แก้ไข
                                                 </button>
@@ -5984,11 +7155,11 @@ export default function AdminPortal({
                     }
 
                     return (
-                      <div key={course.id} className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm flex flex-col gap-4 font-sans" id={`course-card-${course.id}`}>
+                      <div key={course.id} className="bg-white border border-[#E9E4F5] rounded-3xl p-6 shadow-xs flex flex-col gap-4 font-sans" id={`course-card-${course.id}`}>
                         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                           <div className="flex items-start gap-4 flex-1">
                             {course.posterUrl && (
-                              <div className="w-16 h-20 sm:w-20 sm:h-24 rounded-xl overflow-hidden border border-[#E2E8F0] shrink-0 bg-[#F5F7FA] shadow-xs relative">
+                              <div className="w-16 h-20 sm:w-20 sm:h-24 rounded-2xl overflow-hidden border border-[#E9E4F5] shrink-0 bg-[#F5F3FF] shadow-xs relative">
                                 <img 
                                   src={course.posterUrl} 
                                   alt={course.title} 
@@ -5999,13 +7170,13 @@ export default function AdminPortal({
                             )}
                             <div className="space-y-1 flex-1">
                             <div className="flex flex-wrap items-center gap-2 tabular-nums">
-                              <span className="text-[10px] px-2.5 py-0.5 font-bold bg-orange-50 text-[#EA580C] rounded-full border border-orange-200 flex items-center gap-1">
+                              <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#FFF4EC] text-[#9A3412] rounded-full border border-[#FED7AA] flex items-center gap-1">
                                 <Clock className="w-3 h-3" />
-                                <span>จัดเมื่อ: {course.date}</span>
+                                <span>จัดเมื่อ: {course.date}{course.endDate ? ` – ${course.endDate}` : ''}</span>
                               </span>
-                              <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#F5F7FA] text-[#071A4B] rounded-full border border-[#E2E8F0] flex items-center gap-1">
+                              <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#F5F3FF] text-[#5B21B6] rounded-full border border-[#DDD6FE] flex items-center gap-1">
                                 <Clock className="w-3 h-3" />
-                                <span>เวลา {course.time} น.</span>
+                                <span>เวลา {course.time} น.{course.hours ? ` (${course.hours} ชม.)` : ''}</span>
                               </span>
                               {course.registrationCloseTime && (
                                 <span className="text-[10px] px-2.5 py-0.5 font-bold bg-rose-50 text-rose-700 rounded-full border border-rose-200 flex items-center gap-1">
@@ -6019,14 +7190,14 @@ export default function AdminPortal({
                                   <span>เปิดแสดงผลทั่วไป (Visible)</span>
                                 </span>
                               ) : (
-                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-slate-100 text-slate-600 rounded-full border border-[#E2E8F0] flex items-center gap-1">
-                                  <EyeOff className="w-3 h-3 text-slate-500" />
+                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#FAF8F5] text-[#64748B] rounded-full border border-[#E9E4F5] flex items-center gap-1">
+                                  <EyeOff className="w-3 h-3 text-[#64748B]" />
                                   <span>ซ่อนโครงการ (Hidden)</span>
                                 </span>
                               )}
                               {course.archived === true && (
-                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-amber-50 text-amber-800 rounded-full border border-amber-200 flex items-center gap-1">
-                                  <Archive className="w-3 h-3 text-amber-600" />
+                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#FFF4EC] text-[#9A3412] rounded-full border border-[#FED7AA] flex items-center gap-1">
+                                  <Archive className="w-3 h-3 text-[#EA580C]" />
                                   <span>จัดเก็บแล้ว (Archived)</span>
                                 </span>
                               )}
@@ -6040,53 +7211,87 @@ export default function AdminPortal({
                                   <span>จำกัด: {registeredLength} / {course.maxSeats} ที่นั่ง {registeredLength >= course.maxSeats ? '(เต็มแล้ว)' : ''}</span>
                                 </span>
                               ) : (
-                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#F5F7FA] text-slate-600 rounded-full border border-[#E2E8F0] flex items-center gap-1">
-                                  <Users className="w-3 h-3 text-slate-500" />
+                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#FAF8F5] text-[#4C3575] rounded-full border border-[#E9E4F5] flex items-center gap-1">
+                                  <Users className="w-3 h-3 text-[#7C3AED]" />
                                   <span>ที่นั่ง: {registeredLength} (ไม่จำกัด)</span>
                                 </span>
                               )}
                               {course.restrictToTargets === true ? (
-                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#071A4B] text-white rounded-full flex items-center gap-1" title="เฉพาะผู้ตรงตามตำแหน่งหรือรายชื่อที่เลือกไว้เท่านั้น">
-                                  <Shield className="w-3 h-3 text-[#F97316]" />
+                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#7C3AED] text-white rounded-full flex items-center gap-1" title="เฉพาะผู้ตรงตามตำแหน่งหรือรายชื่อที่เลือกไว้เท่านั้น">
+                                  <Shield className="w-3 h-3 text-[#FED7AA]" />
                                   <span>🔒 จำกัดกลุ่มเป้าหมายเท่านั้น</span>
                                 </span>
                               ) : (
-                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-slate-100 text-[#071A4B] rounded-full border border-[#E2E8F0] flex items-center gap-1" title="บุคคลทั่วไปและบุคลากรทุกคนสามารถลงทะเบียนได้">
-                                  <Globe className="w-3 h-3 text-[#071A4B]" />
+                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#F5F3FF] text-[#5B21B6] rounded-full border border-[#DDD6FE] flex items-center gap-1" title="บุคคลทั่วไปและบุคลากรทุกคนสามารถลงทะเบียนได้">
+                                  <Globe className="w-3 h-3 text-[#7C3AED]" />
                                   <span>🔓 เปิดสาธารณะลงได้ทุกคน</span>
+                                </span>
+                              )}
+                              {(course.allowDecline === true || declinedLength > 0) && (
+                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-rose-50 text-rose-700 rounded-full border border-rose-200 flex items-center gap-1 tabular-nums">
+                                  <span>แจ้งไม่เข้าร่วม: {declinedLength} คน</span>
                                 </span>
                               )}
                             </div>
                             
-                            <h3 className="font-extrabold text-[#071A4B] text-sm md:text-base mt-2" id={`card-title-${course.id}`}>{course.title}</h3>
-                            <p className="text-xs text-slate-600 font-medium">วิทยากรวิพากย์: 👨‍🏫 <strong className="text-[#071A4B]">{course.speaker}</strong> • ห้องจัดงานหลัก: 📍 {course.location}</p>
+                            <h3 className="font-extrabold text-[#2E1F47] text-sm md:text-base mt-2" id={`card-title-${course.id}`}>{course.title}</h3>
+                            {course.description && (
+                              <p className="text-xs text-[#64748B] line-clamp-2 leading-relaxed">{course.description}</p>
+                            )}
+                            <p className="text-xs text-[#4C3575] font-medium">
+                              วิทยากรวิพากย์: 👨‍🏫 <strong className="text-[#2E1F47]">{course.speaker}</strong> • ห้องจัดงานหลัก: 📍 {course.location}
+                              {course.meetingUrl && (
+                                <>
+                                  {' • '}
+                                  <a
+                                    href={course.meetingUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[#7C3AED] font-bold hover:underline"
+                                  >
+                                    ลิงก์ห้องเรียนออนไลน์ ↗
+                                  </a>
+                                </>
+                              )}
+                            </p>
                             
                             {/* Display specific targets or target badge */}
                             {course.targetPositions && course.targetPositions.length > 0 ? (
                               <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                                <span className="text-[10px] uppercase font-bold text-slate-500 font-sans">กลุ่มเป้าหมายสายงาน:</span>
+                                <span className="text-[10px] uppercase font-bold text-[#64748B] font-sans">กลุ่มเป้าหมายสายงาน:</span>
                                 {course.targetPositions.map(pos => (
-                                  <span key={pos} className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-orange-50 text-[#EA580C] border border-orange-200">
+                                  <span key={pos} className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#FFF4EC] text-[#9A3412] border border-[#FED7AA]">
                                     {pos}
                                   </span>
                                 ))}
                               </div>
                             ) : (
                               <div className="flex items-center gap-1.5 mt-2">
-                                <span className="text-[10px] uppercase font-bold text-slate-500 font-sans">กลุ่มเป้าหมายสายงาน:</span>
-                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F5F7FA] text-[#071A4B] border border-[#E2E8F0]">
+                                <span className="text-[10px] uppercase font-bold text-[#64748B] font-sans">กลุ่มเป้าหมายสายงาน:</span>
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F5F3FF] text-[#5B21B6] border border-[#DDD6FE]">
                                   ทุกตำแหน่งงานตามฐานสิทธิ์
                                 </span>
                               </div>
                             )}
 
-                            {course.targetPersonnelIds && course.targetPersonnelIds.length > 0 && (
+                            {course.targetDepartments && course.targetDepartments.length > 0 && (
                               <div className="flex flex-wrap items-center gap-1.5 mt-1 font-sans">
-                                <span className="text-[10px] uppercase font-bold text-slate-500 tabular-nums">รายชื่อบุคคลที่มีสิทธิ์เพิ่มเติม ({course.targetPersonnelIds.length} ท่าน)</span>
+                                <span className="text-[10px] uppercase font-bold text-[#64748B]">หน่วยงานเป้าหมาย:</span>
+                                {course.targetDepartments.map(dept => (
+                                  <span key={dept} className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#EDE9FE] text-[#5B21B6] border border-[#DDD6FE]">
+                                    {dept}
+                                  </span>
+                                ))}
                               </div>
                             )}
 
-                            <div className="text-[11px] text-slate-500 pt-3 border-t border-[#E2E8F0] flex justify-between items-center mt-4">
+                            {course.targetPersonnelIds && course.targetPersonnelIds.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1 font-sans">
+                                <span className="text-[10px] uppercase font-bold text-[#64748B] tabular-nums">รายชื่อบุคคลที่มีสิทธิ์เพิ่มเติม ({course.targetPersonnelIds.length} ท่าน)</span>
+                              </div>
+                            )}
+
+                            <div className="text-[11px] text-[#64748B] pt-3 border-t border-[#F3EEFF] flex justify-between items-center mt-4">
                               <span>พิกัดเช็คอินหน้างานตรวจสอบความปลอดภัย</span>
                               <a 
                                 href={`${getCleanOrigin()}/?courseId=${course.id}&action=checkin`}
@@ -6101,18 +7306,18 @@ export default function AdminPortal({
                         </div>
 
                           {/* Course Action Buttons */}
-                          <div className="flex flex-col sm:flex-row md:flex-col lg:flex-row items-stretch gap-2 w-full md:w-auto self-stretch md:self-auto justify-end border-t md:border-t-0 border-[#E2E8F0] pt-3 md:pt-0">
+                          <div className="flex flex-col sm:flex-row md:flex-col lg:flex-row flex-wrap items-stretch gap-2 w-full md:w-auto self-stretch md:self-auto justify-end border-t md:border-t-0 border-[#F3EEFF] pt-3 md:pt-0">
                             <button
                               onClick={() => handleToggleVisibility(course)}
                               className={`px-4 py-2 text-xs font-bold rounded-full transition flex items-center justify-center gap-1.5 cursor-pointer border ${
                                 course.visible !== false
-                                  ? 'bg-white border-[#E2E8F0] text-[#071A4B] hover:bg-slate-50 hover:border-[#071A4B]'
+                                  ? 'bg-white border-[#DDD6FE] text-[#2E1F47] hover:bg-[#F5F3FF] hover:border-[#7C3AED]'
                                   : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
                               }`}
                               id={`btn-toggle-visibility-${course.id}`}
                               title={course.visible !== false ? "ซ่อนโครงการ" : "แสดงโครงการ"}
                             >
-                              {course.visible !== false ? <EyeOff className="h-4 w-4 text-slate-500" /> : <Eye className="h-4 w-4 text-emerald-600" />}
+                              {course.visible !== false ? <EyeOff className="h-4 w-4 text-[#64748B]" /> : <Eye className="h-4 w-4 text-emerald-600" />}
                               <span>{course.visible !== false ? 'ซ่อนโครงการ' : 'เปิดแสดงผล'}</span>
                             </button>
                             <button
@@ -6120,16 +7325,16 @@ export default function AdminPortal({
                               disabled={togglingArchiveId === course.id}
                               className={`px-4 py-2 text-xs font-bold rounded-full transition flex items-center justify-center gap-1.5 cursor-pointer border disabled:opacity-60 ${
                                 course.archived === true
-                                  ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
-                                  : 'bg-white border-[#E2E8F0] text-[#071A4B] hover:bg-slate-50 hover:border-[#071A4B]'
+                                  ? 'bg-[#FFF4EC] border-[#FED7AA] text-[#9A3412] hover:bg-[#FFE8D6]'
+                                  : 'bg-white border-[#DDD6FE] text-[#2E1F47] hover:bg-[#F5F3FF] hover:border-[#7C3AED]'
                               }`}
                               id={`btn-toggle-archive-${course.id}`}
                               title={course.archived === true ? "เลิกจัดเก็บโครงการ" : "จัดเก็บโครงการ"}
                             >
                               {togglingArchiveId === course.id ? (
-                                <Loader2 className="h-4 w-4 animate-spin text-[#071A4B]" />
+                                <Loader2 className="h-4 w-4 animate-spin text-[#7C3AED]" />
                               ) : (
-                                <Archive className={`h-4 w-4 ${course.archived === true ? 'text-amber-600' : 'text-slate-500'}`} />
+                                <Archive className={`h-4 w-4 ${course.archived === true ? 'text-[#EA580C]' : 'text-[#64748B]'}`} />
                               )}
                               <span>
                                 {togglingArchiveId === course.id
@@ -6140,8 +7345,18 @@ export default function AdminPortal({
                               </span>
                             </button>
                             <button
+                              type="button"
+                              onClick={() => handleDuplicateCourse(course)}
+                              className="px-4 py-2 text-xs font-bold text-[#5B21B6] bg-[#F5F3FF] border border-[#DDD6FE] hover:bg-[#EDE9FE] hover:border-[#7C3AED] rounded-full transition flex items-center justify-center gap-1.5 cursor-pointer"
+                              id={`btn-duplicate-course-${course.id}`}
+                              title="คัดลอกโครงสร้างหลักสูตรเพื่อเปิดรุ่นใหม่"
+                            >
+                              <Copy className="h-4 w-4 text-[#7C3AED]" />
+                              <span>คัดลอกหลักสูตร</span>
+                            </button>
+                            <button
                               onClick={() => handleEditCourse(course)}
-                              className="px-4 py-2 text-xs font-bold text-[#071A4B] bg-white border border-[#E2E8F0] hover:bg-slate-50 hover:border-[#071A4B] rounded-full transition flex items-center justify-center gap-1.5 cursor-pointer"
+                              className="px-4 py-2 text-xs font-bold text-[#2E1F47] bg-white border border-[#DDD6FE] hover:bg-[#F5F3FF] hover:border-[#7C3AED] rounded-full transition flex items-center justify-center gap-1.5 cursor-pointer"
                               id={`btn-edit-course-${course.id}`}
                             >
                               <Edit className="h-4 w-4 text-[#EA580C]" />
@@ -6161,45 +7376,73 @@ export default function AdminPortal({
                         {/* SUBTAB 2: PARTICIPANT REGISTERED LIST & STATUS */}
                         {activeCourseSubTab === 'attendees' && (
                           <div className="space-y-4 animate-in fade-in duration-200" id="subtab-attendees">
-                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-[#F5F7FA] p-4 rounded-2xl border border-[#E2E8F0]">
+                            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 bg-[#FAF8F5] p-4 rounded-2xl border border-[#E9E4F5]">
                               <div className="flex items-center gap-3">
-                                <div className="w-9 h-9 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                                <div className="w-9 h-9 rounded-full bg-[#EDE9FE] text-[#5B21B6] flex items-center justify-center shrink-0">
                                   <Users className="h-4 w-4" />
                                 </div>
                                 <div>
-                                  <h4 className="font-extrabold text-[#071A4B] text-sm tabular-nums">
-                                    รายชื่อผู้เข้าเรียนในหลักสูตรสำเร็จ ({registeredLength}{course.maxSeats ? ` / ${course.maxSeats}` : ''} คน)
+                                  <h4 className="font-extrabold text-[#2E1F47] text-sm tabular-nums">
+                                    รายชื่อผู้ลงทะเบียนเข้าร่วม ({registeredLength}{course.maxSeats ? ` / ${course.maxSeats}` : ''} คน)
+                                    {declinedLength > 0 && (
+                                      <span className="ml-2 text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-full">
+                                        แจ้งไม่สามารถเข้าร่วม {declinedLength} คน
+                                      </span>
+                                    )}
                                   </h4>
-                                  <p className="text-[11px] text-slate-500 mt-0.5 font-medium tabular-nums">
+                                  <p className="text-[11px] text-[#64748B] mt-0.5 font-medium tabular-nums">
                                     ยืนยันการเช็คอินสแกนเรียบร้อย <strong className="text-emerald-600">{checkedInLength}</strong> คน • ยังไม่เช็คอิน <strong className="text-[#EA580C]">{registeredLength - checkedInLength}</strong> คน
                                   </p>
                                 </div>
                               </div>
                               
-                              <div className="flex items-center gap-2 w-full sm:w-auto font-sans">
+                              <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto font-sans">
+                                <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-white border border-[#E9E4F5] rounded-full">
+                                  <button
+                                    type="button"
+                                    onClick={() => setArchivedRosterFilter('all')}
+                                    className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${archivedRosterFilter === 'all' ? 'bg-[#7C3AED] text-white' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
+                                  >
+                                    ทั้งหมด ({matchedRegs.length})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setArchivedRosterFilter('attending')}
+                                    className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${archivedRosterFilter === 'attending' ? 'bg-[#7C3AED] text-white' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
+                                  >
+                                    ลงทะเบียน ({registeredLength})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setArchivedRosterFilter('declined')}
+                                    className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${archivedRosterFilter === 'declined' ? 'bg-rose-600 text-white' : 'text-rose-700 hover:bg-rose-50'}`}
+                                  >
+                                    ไม่เข้าร่วม ({declinedLength})
+                                  </button>
+                                </div>
                                 <input
                                   type="text"
                                   placeholder="ค้นหาชื่อ / รหัสในคอร์สนี้..."
                                   value={participantSearchTerm}
                                   onChange={(e) => setParticipantSearchTerm(e.target.value)}
-                                  className="bg-white border border-[#E2E8F0] text-xs px-3.5 h-10 rounded-xl max-w-xs focus:outline-none focus:border-[#EA580C] flex-1 min-w-[200px] font-semibold text-[#071A4B]"
+                                  className="bg-white border border-[#DDD6FE] text-xs px-3.5 h-10 rounded-xl max-w-xs focus:outline-none focus:border-[#7C3AED] flex-1 min-w-[200px] font-semibold text-[#2E1F47]"
                                 />
                               </div>
                             </div>
 
                             {/* Retroactive Key-In Form */}
-                            <div className="bg-orange-50/40 border border-orange-200/80 rounded-2xl p-5 space-y-4 font-sans">
+                            <div className="bg-[#FFF9F5] border border-[#FED7AA] rounded-2xl p-5 space-y-4 font-sans">
                               <div>
-                                <h5 className="text-xs font-extrabold text-[#071A4B] flex items-center gap-1.5">
+                                <h5 className="text-xs font-extrabold text-[#2E1F47] flex items-center gap-1.5">
                                   <Plus className="h-4 w-4 text-[#EA580C]" />
                                   <span>ป้อนข้อมูลผู้เข้าอบรมย้อนหลัง (Key in Retroactive Attendee)</span>
                                 </h5>
-                                <p className="text-[11px] text-slate-600 mt-0.5">เลือกรายชื่ออาจารย์/บุคลากรที่มีในระบบเพื่อดึงข้อมูลอย่างรวดเร็ว หรือคีย์ป้อนข้อมูลบุคลากรใหม่ภายนอกตรงๆ ได้ทันที</p>
+                                <p className="text-[11px] text-[#4C3575] mt-0.5">เลือกรายชื่ออาจารย์/บุคลากรที่มีในระบบเพื่อดึงข้อมูลอย่างรวดเร็ว หรือคีย์ป้อนข้อมูลบุคลากรใหม่ภายนอกตรงๆ ได้ทันที</p>
                               </div>
                               
                               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                                 <div className="space-y-1">
-                                  <label className="text-[10px] font-bold text-slate-500 block">ดึงประวัติบุคลากรที่มีอยู่</label>
+                                  <label className="text-[10px] font-bold text-[#64748B] block">ดึงประวัติบุคลากรที่มีอยู่</label>
                                   <select
                                     onChange={(e) => {
                                       const val = e.target.value;
@@ -6219,7 +7462,7 @@ export default function AdminPortal({
                                       }
                                     }}
                                     value={retroForm.personnelId || ''}
-                                    className="w-full bg-white border border-[#E2E8F0] p-2 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C] min-h-[38px] font-bold"
+                                    className="w-full bg-white border border-[#DDD6FE] p-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px] font-bold"
                                   >
                                     <option value="">-- เลือกจากฐานรายชื่อที่มี --</option>
                                     {personnel.map(p => (
@@ -6229,46 +7472,46 @@ export default function AdminPortal({
                                 </div>
 
                                 <div className="space-y-1">
-                                  <label className="text-[10px] font-bold text-slate-500 block">รหัสบุคลากร *</label>
+                                  <label className="text-[10px] font-bold text-[#64748B] block">รหัสบุคลากร *</label>
                                   <input
                                     type="text"
                                     placeholder="รหัสพนักงาน เช่น 10502011"
                                     value={retroForm.personnelId || ''}
                                     onChange={(e) => setRetroForm({...retroForm, personnelId: e.target.value})}
-                                    className="w-full bg-white border border-[#E2E8F0] p-2 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C] min-h-[38px]"
+                                    className="w-full bg-white border border-[#DDD6FE] p-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                                   />
                                 </div>
 
                                 <div className="space-y-1">
-                                  <label className="text-[10px] font-bold text-slate-500 block">ชื่อ-นามสกุลจริง *</label>
+                                  <label className="text-[10px] font-bold text-[#64748B] block">ชื่อ-นามสกุลจริง *</label>
                                   <input
                                     type="text"
                                     placeholder="ชื่อ นามสกุลจริง"
                                     value={retroForm.name || ''}
                                     onChange={(e) => setRetroForm({...retroForm, name: e.target.value})}
-                                    className="w-full bg-white border border-[#E2E8F0] p-2 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C] min-h-[38px]"
+                                    className="w-full bg-white border border-[#DDD6FE] p-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                                   />
                                 </div>
 
                                 <div className="space-y-1">
-                                  <label className="text-[10px] font-bold text-slate-500 block">อีเมลวิทยาเขต (@bu.ac.th) *</label>
+                                  <label className="text-[10px] font-bold text-[#64748B] block">อีเมลวิทยาเขต (@bu.ac.th) *</label>
                                   <input
                                     type="email"
                                     placeholder="somchai.t@bu.ac.th"
                                     value={retroForm.email || ''}
                                     onChange={(e) => setRetroForm({...retroForm, email: e.target.value})}
-                                    className="w-full bg-white border border-[#E2E8F0] p-2 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C] min-h-[38px]"
+                                    className="w-full bg-white border border-[#DDD6FE] p-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                                   />
                                 </div>
 
                                 <div className="space-y-1">
-                                  <label className="text-[10px] font-bold text-slate-500 block">หน่วยงาน / สังกัด *</label>
+                                  <label className="text-[10px] font-bold text-[#64748B] block">หน่วยงาน / สังกัด *</label>
                                   <input
                                     type="text"
                                     placeholder="สำนักงานพัฒนาระบบสหกิจฯ"
                                     value={retroForm.department || ''}
                                     onChange={(e) => setRetroForm({...retroForm, department: e.target.value})}
-                                    className="w-full bg-white border border-[#E2E8F0] p-2 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C] min-h-[38px]"
+                                    className="w-full bg-white border border-[#DDD6FE] p-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                                   />
                                 </div>
 
@@ -6281,43 +7524,152 @@ export default function AdminPortal({
                                       onChange={(e) => setRetroForm({...retroForm, checkedIn: e.target.checked})}
                                       className="rounded text-[#EA580C] focus:ring-[#EA580C] h-4 w-4 cursor-pointer"
                                     />
-                                    <label htmlFor={`retro-checked-${course.id}`} className="text-xs font-bold text-[#071A4B] cursor-pointer select-none">
+                                    <label htmlFor={`retro-checked-${course.id}`} className="text-xs font-bold text-[#2E1F47] cursor-pointer select-none">
                                       ผ่านการเช็คอินเข้าอบรมเรียบร้อยแล้ว
                                     </label>
                                   </div>
                                   <button
                                     type="button"
+                                    disabled={Boolean(
+                                      course.requirePreQuestions &&
+                                      course.preQuestions?.some((q) => {
+                                        if (!q.required) return false;
+                                        const ans = retroPreAnswers[q.id] || '';
+                                        return q.type === 'text' || q.type === 'textarea'
+                                          ? !validatePreAnswer(ans).isValid
+                                          : !ans.trim();
+                                      })
+                                    )}
                                     onClick={() => handleAddRetroAttendee(course)}
-                                    className="w-full bg-[#F97316] hover:bg-[#EA580C] text-white rounded-full text-xs font-bold transition flex items-center justify-center gap-1.5 min-h-[38px] shadow-sm cursor-pointer"
+                                    className="w-full bg-[#EA580C] hover:bg-[#C2410C] disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none disabled:cursor-not-allowed text-white rounded-full text-xs font-bold transition flex items-center justify-center gap-1.5 min-h-[38px] shadow-sm cursor-pointer"
                                   >
                                     <Check className="h-4 w-4" />
                                     <span>คีย์ป้อนประวัติผู้เข้าร่วม</span>
                                   </button>
                                 </div>
                               </div>
+
+                              {/* Pre-Questions fields for Retroactive Attendee */}
+                              {course.requirePreQuestions && course.preQuestions && course.preQuestions.length > 0 && (
+                                <div className="pt-3 border-t border-[#FED7AA] space-y-2.5">
+                                  <p className="text-[11px] font-extrabold text-[#9A3412]">
+                                    📋 คำถามเพิ่มเติมก่อนลงทะเบียนของหลักสูตรนี้
+                                  </p>
+                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    {course.preQuestions.map((pq) => {
+                                      const rawVal = retroPreAnswers[pq.id] || '';
+                                      const normalizedLen = normalizePreAnswerText(rawVal).length;
+                                      const isRequiredText = Boolean(pq.required && (pq.type === 'text' || pq.type === 'textarea'));
+                                      const validation = isRequiredText ? validatePreAnswer(rawVal) : { isValid: true };
+                                      const hasInteracted = rawVal.length > 0 || Boolean(retroPreTouched[pq.id]);
+                                      const showError = isRequiredText && hasInteracted && !validation.isValid;
+                                      const showValid = isRequiredText && validation.isValid;
+                                      const borderCls = showError
+                                        ? 'border-rose-500 ring-1 ring-rose-500/20 focus:border-rose-600'
+                                        : showValid
+                                        ? 'border-emerald-400 focus:border-emerald-500'
+                                        : 'border-[#DDD6FE] focus:border-[#7C3AED]';
+
+                                      return (
+                                        <div key={pq.id} className="space-y-1">
+                                          <label className="text-[10px] font-bold text-[#2E1F47] block">
+                                            {pq.question} {pq.required && <span className="text-rose-600">*</span>}
+                                          </label>
+                                          {pq.type === 'text' && (
+                                            <input
+                                              type="text"
+                                              value={rawVal}
+                                              onChange={(e) => {
+                                                setRetroPreAnswers(prev => ({ ...prev, [pq.id]: e.target.value }));
+                                                if (!retroPreTouched[pq.id]) {
+                                                  setRetroPreTouched(prev => ({ ...prev, [pq.id]: true }));
+                                                }
+                                              }}
+                                              onBlur={() => setRetroPreTouched(prev => ({ ...prev, [pq.id]: true }))}
+                                              placeholder="ระบุคำตอบ (อย่างน้อย 11 ตัวอักษร)..."
+                                              className={`w-full bg-white border p-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none min-h-[38px] ${borderCls}`}
+                                            />
+                                          )}
+                                          {pq.type === 'textarea' && (
+                                            <textarea
+                                              rows={2}
+                                              value={rawVal}
+                                              onChange={(e) => {
+                                                setRetroPreAnswers(prev => ({ ...prev, [pq.id]: e.target.value }));
+                                                if (!retroPreTouched[pq.id]) {
+                                                  setRetroPreTouched(prev => ({ ...prev, [pq.id]: true }));
+                                                }
+                                              }}
+                                              onBlur={() => setRetroPreTouched(prev => ({ ...prev, [pq.id]: true }))}
+                                              placeholder="ระบุคำตอบ (อย่างน้อย 11 ตัวอักษร)..."
+                                              className={`w-full bg-white border p-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none ${borderCls}`}
+                                            />
+                                          )}
+                                          {pq.type === 'select' && (
+                                            <select
+                                              value={rawVal}
+                                              onChange={(e) => setRetroPreAnswers(prev => ({ ...prev, [pq.id]: e.target.value }))}
+                                              className="w-full bg-white border border-[#DDD6FE] p-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
+                                            >
+                                              <option value="">-- เลือกคำตอบ --</option>
+                                              {(pq.options || []).map((opt, oIdx) => (
+                                                <option key={oIdx} value={opt}>{opt}</option>
+                                              ))}
+                                            </select>
+                                          )}
+                                          {isRequiredText && (
+                                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                                              <div className="min-h-[16px]">
+                                                {showError && (
+                                                  <p className="text-[10px] font-bold text-rose-600">{validation.error}</p>
+                                                )}
+                                              </div>
+                                              <span className={`text-[10px] tabular-nums shrink-0 ${
+                                                showError ? 'text-rose-600 font-bold' : showValid ? 'text-emerald-600 font-bold' : 'text-[#64748B]'
+                                              }`}>
+                                                {normalizedLen} / ขั้นต่ำ 11 ตัวอักษร
+                                              </span>
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
                             </div>
 
                             {/* Participant Table */}
                             {filteredParticipants.length === 0 ? (
-                              <div className="text-center py-8 text-slate-500 bg-[#F5F7FA] border border-[#E2E8F0] rounded-2xl text-xs font-medium">
+                              <div className="text-center py-8 text-[#64748B] bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl text-xs font-medium">
                                 ยังไม่มีรายชื่อผู้ลงทะเบียน/ผู้เข้าอบรมในโครงการจัดสรรนี้ที่ตรงกับหน่วยข้อมูลค้นหา
                               </div>
                             ) : (
-                              <div className="overflow-x-auto border border-[#E2E8F0] rounded-2xl bg-white shadow-xs font-sans">
-                                <table className="w-full border-collapse text-left text-xs text-slate-600">
+                              <div className="overflow-x-auto border border-[#E9E4F5] rounded-2xl bg-white shadow-xs font-sans">
+                                <table className="w-full border-collapse text-left text-xs text-[#4C3575]">
                                   <thead>
-                                    <tr className="bg-[#F5F7FA] border-b border-[#E2E8F0] text-[#071A4B] font-bold text-[11px]">
+                                    <tr className="bg-[#F5F3FF] border-b border-[#E9E4F5] text-[#2E1F47] font-bold text-[11px]">
                                       <th className="p-3 pl-4">รหัสบุคลากร</th>
                                       <th className="p-3">ชื่อ - นามสกุล</th>
                                       <th className="p-3">ตำแหน่ง</th>
                                       <th className="p-3">อีเมลติดต่อ</th>
                                       <th className="p-3">หน่วยงาน/สังกัด</th>
                                       <th className="p-3 text-[#EA580C]">หลักสูตร</th>
+                                      {course.requireNoticeAck && (
+                                        <th className="p-3 text-center text-[#5B21B6]">รับทราบเงื่อนไข</th>
+                                      )}
+                                      {(course.preQuestions || []).map((pq, pqIdx) => (
+                                        <th key={pq.id} className="p-3 text-[#EA580C] max-w-[200px]" title={pq.question}>
+                                          <span className="line-clamp-2">{pq.question || `คำถาม #${pqIdx + 1}`}</span>
+                                        </th>
+                                      ))}
+                                      <th className="p-3 text-center">สถานะการเข้าร่วม</th>
+                                      <th className="p-3">เหตุผลที่ไม่สามารถเข้าร่วม</th>
                                       <th className="p-3 text-center">สถานะการเช็คอิน</th>
                                       <th className="p-3 text-right pr-4">การจัดการรายละเอียด</th>
                                     </tr>
                                   </thead>
-                                  <tbody className="divide-y divide-[#E2E8F0]/60">
+                                  <tbody className="divide-y divide-[#F3EEFF]">
                                     {filteredParticipants.map(participant => {
                                       const p = personnel.find(x => (participant.personnelId && x.id === participant.personnelId) || (participant.email && x.email && x.email.toLowerCase() === participant.email.toLowerCase()));
                                       const displayId = p?.id || participant.personnelId || '-';
@@ -6326,38 +7678,77 @@ export default function AdminPortal({
                                       const displayEmail = p?.email || participant.email || '-';
                                       const displayDept = p?.department || participant.department || '-';
                                       const displayCurriculum = getDisplayCurriculum(p?.curriculum, displayDept);
+                                      const isAttending = isAttendingRegistration(participant);
 
                                       return (
-                                        <tr key={participant.id} className="hover:bg-[#F5F7FA] transition">
-                                          <td className="p-3 pl-4 font-bold text-[#071A4B] font-mono tabular-nums">{displayId}</td>
-                                          <td className="p-3 font-extrabold text-[#071A4B]">{displayName}</td>
-                                          <td className="p-3 text-slate-600 font-medium">{displayPosition}</td>
-                                          <td className="p-3 text-slate-500 font-mono">{displayEmail}</td>
-                                          <td className="p-3 text-slate-600 font-semibold">{displayDept}</td>
-                                          <td className="p-3 font-medium text-[#EA580C]">
-                                            <span className="bg-orange-50 border border-orange-200/70 rounded-lg px-2.5 py-1 inline-block max-w-[280px] whitespace-normal break-words leading-normal text-[11px]" title={displayCurriculum}>
+                                        <tr key={participant.id} className={`transition ${!isAttending ? 'bg-rose-50/40 hover:bg-rose-50/70' : 'hover:bg-[#FAF8F5]'}`}>
+                                          <td className="p-3 pl-4 font-bold text-[#2E1F47] font-mono tabular-nums">{displayId}</td>
+                                          <td className="p-3 font-extrabold text-[#2E1F47]">{displayName}</td>
+                                          <td className="p-3 text-[#4C3575] font-medium">{displayPosition}</td>
+                                          <td className="p-3 text-[#64748B] font-mono">{displayEmail}</td>
+                                          <td className="p-3 text-[#4C3575] font-semibold">{displayDept}</td>
+                                          <td className="p-3 font-medium text-[#9A3412]">
+                                            <span className="bg-[#FFF4EC] border border-[#FED7AA] rounded-lg px-2.5 py-1 inline-block max-w-[280px] whitespace-normal break-words leading-normal text-[11px]" title={displayCurriculum}>
                                               {displayCurriculum}
                                             </span>
                                           </td>
+                                          {course.requireNoticeAck && (
+                                            <td className="p-3 text-center whitespace-nowrap">
+                                              {participant.noticeAcknowledged ? (
+                                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                  รับทราบแล้ว
+                                                </span>
+                                              ) : (
+                                                <span className="text-[#94A3B8] text-[11px]">-</span>
+                                              )}
+                                            </td>
+                                          )}
+                                          {(course.preQuestions || []).map((pq) => (
+                                            <td key={pq.id} className="p-3 text-[#2E1F47] max-w-[220px]">
+                                              <span className="whitespace-normal break-words text-[11px]">
+                                                {participant.preAnswers?.[pq.id] || '-'}
+                                              </span>
+                                            </td>
+                                          ))}
+                                          <td className="p-3 text-center whitespace-nowrap">
+                                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                                              isAttending
+                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                                            }`}>
+                                              {isAttending ? 'เข้าร่วม' : 'ไม่สามารถเข้าร่วม'}
+                                            </span>
+                                          </td>
+                                          <td className="p-3 text-[#2E1F47] max-w-[220px]">
+                                            <span className="whitespace-normal break-words text-[11px] text-rose-800">
+                                              {!isAttending && participant.declineReason ? participant.declineReason : '-'}
+                                            </span>
+                                          </td>
                                         <td className="p-3 text-center">
-                                          <button
-                                            type="button"
-                                            onClick={() => handleToggleCheckInManual(participant)}
-                                            className={`px-3 py-1 rounded-full font-bold text-[10px] transition border cursor-pointer ${
-                                              participant.checkedIn
-                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                                : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                                            }`}
-                                          >
-                                            {participant.checkedIn ? '✅ ผ่านการอบรม (เช็คอินแล้ว)' : '⏳ ยังไม่สมบูรณ์ (รอหน้างาน)'}
-                                          </button>
+                                          {!isAttending ? (
+                                            <span className="px-3 py-1 rounded-full font-bold text-[10px] bg-slate-100 text-slate-500 border border-slate-200 whitespace-nowrap">
+                                              งดเข้าร่วม
+                                            </span>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleToggleCheckInManual(participant)}
+                                              className={`px-3 py-1 rounded-full font-bold text-[10px] transition border cursor-pointer ${
+                                                participant.checkedIn
+                                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                                  : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                              }`}
+                                            >
+                                              {participant.checkedIn ? '✅ ผ่านการอบรม (เช็คอินแล้ว)' : '⏳ ยังไม่สมบูรณ์ (รอหน้างาน)'}
+                                            </button>
+                                          )}
                                         </td>
                                         <td className="p-3 text-right pr-4">
                                           <div className="flex gap-2 justify-end">
                                             <button
                                               type="button"
                                               onClick={() => handleStartEditRegistration(participant)}
-                                              className="px-3 py-1 bg-white border border-[#E2E8F0] text-[#071A4B] hover:border-[#071A4B] hover:bg-slate-50 rounded-full text-[10px] font-bold cursor-pointer transition"
+                                              className="px-3 py-1 bg-white border border-[#DDD6FE] text-[#5B21B6] hover:border-[#7C3AED] hover:bg-[#F5F3FF] rounded-full text-[10px] font-bold cursor-pointer transition"
                                             >
                                               แก้ไข
                                             </button>
@@ -6382,37 +7773,37 @@ export default function AdminPortal({
 
                         {/* SUBTAB 3: TRAINING EMAIL REMINDER CAMPAIGN */}
                         {activeCourseSubTab === 'reminder' && (
-                          <div className="bg-[#F5F7FA] border border-[#E2E8F0] p-6 rounded-2xl space-y-4 animate-in fade-in duration-200 font-sans" id="subtab-reminder-email">
+                          <div className="bg-[#FAF8F5] border border-[#E9E4F5] p-6 rounded-2xl space-y-4 animate-in fade-in duration-200 font-sans" id="subtab-reminder-email">
                             <div className="flex justify-between items-start gap-3">
                               <div className="flex items-center gap-3">
-                                <div className="w-9 h-9 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                                <div className="w-9 h-9 rounded-full bg-[#FFF4EC] border border-[#FED7AA] text-[#EA580C] flex items-center justify-center shrink-0">
                                   <Mail className="h-4 w-4" />
                                 </div>
                                 <div>
-                                  <h4 className="text-sm font-extrabold text-[#071A4B]">
+                                  <h4 className="text-sm font-extrabold text-[#2E1F47]">
                                     ระบบกำหนดข้อความแจ้งข่าวและแจ้งเตือนการอบรมกลุ่ม
                                   </h4>
-                                  <p className="text-xs text-slate-500 mt-0.5">เจ้าหน้าที่สามารถกดจัดส่งแผนการแจ้งเตือนหลักสูตรไปยังผู้ลงทะเบียนเพื่อแจ้งเตือนการเข้าอบรม</p>
+                                  <p className="text-xs text-[#64748B] mt-0.5">เจ้าหน้าที่สามารถกดจัดส่งแผนการแจ้งเตือนหลักสูตรไปยังผู้ลงทะเบียนเพื่อแจ้งเตือนการเข้าอบรม</p>
                                 </div>
                               </div>
-                              <span className="text-[11px] font-bold bg-orange-50 border border-orange-200 text-[#EA580C] px-3 py-1 rounded-full tabular-nums shrink-0">
+                              <span className="text-[11px] font-bold bg-[#FFF4EC] border border-[#FED7AA] text-[#9A3412] px-3 py-1 rounded-full tabular-nums shrink-0">
                                 ผู้สมัครอบรม: {registeredLength} คน
                               </span>
                             </div>
 
                             <div className="space-y-4">
                               <div className="space-y-1">
-                                <label className="text-[10px] font-bold text-slate-500 block">หัวหน้าเรื่องข้อความ (Email Subject)</label>
+                                <label className="text-[10px] font-bold text-[#64748B] block">หัวหน้าเรื่องข้อความ (Email Subject)</label>
                                 <input
                                   type="text"
                                   value={courseReminderSubject}
                                   onChange={(e) => setCourseReminderSubject(e.target.value)}
-                                  className="w-full bg-white border border-[#E2E8F0] p-3 rounded-xl text-xs font-bold text-[#071A4B] focus:outline-none focus:border-[#EA580C] min-h-[38px]"
+                                  className="w-full bg-white border border-[#DDD6FE] p-3 rounded-xl text-xs font-bold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                                 />
                               </div>
 
                               <div className="space-y-1.5">
-                                <label className="text-[10px] font-bold text-slate-500 block">เนื้อหารายละเอียดเนื้อความหลัก (Visual Editor & HTML)</label>
+                                <label className="text-[10px] font-bold text-[#64748B] block">เนื้อหารายละเอียดเนื้อความหลัก (Visual Editor & HTML)</label>
                                 <VisualHtmlEditor
                                   value={courseReminderMessage}
                                   onChange={setCourseReminderMessage}
@@ -6423,16 +7814,16 @@ export default function AdminPortal({
                                   placeholder="เขียนกำหนดการสัมมนาที่จะแจ้งให้ผู้เข้าอบรมรับทราบที่นี่..."
                                 />
                                 <ImageToHtmlHelper onInsert={(htmlImg) => setCourseReminderMessage(prev => prev + "\n" + htmlImg + "\n")} />
-                                <div className="mt-1 bg-orange-50/50 border border-orange-200/70 p-3 rounded-xl text-[11px] text-slate-600 space-y-1">
-                                  <p className="font-bold text-[#071A4B] flex items-center gap-1">✨ เคล็ดลับการแต่งข้อความและแทรกรูปภาพ:</p>
+                                <div className="mt-1 bg-[#FFF9F5] border border-[#FED7AA] p-3 rounded-xl text-[11px] text-[#4C3575] space-y-1">
+                                  <p className="font-bold text-[#2E1F47] flex items-center gap-1">✨ เคล็ดลับการแต่งข้อความและแทรกรูปภาพ:</p>
                                   <p className="pl-4">• <strong>ตัวแปรอัตโนมัติ:</strong> <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold">{`{course_title}`}</code>, <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold">{`{date_time}`}</code>, <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold">{`{location}`}</code>, <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold">{`{speaker}`}</code>, <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold">{`{register_link}`}</code></p>
-                                  <p className="pl-4">• <strong>🖼️ แทรกรูปโปสเตอร์คอร์สอัตโนมัติ:</strong> พิมพ์ <code className="text-[#071A4B] bg-white px-1.5 py-0.5 rounded font-mono font-extrabold">{`{course_poster}`}</code> ในตำแหน่งที่ต้องการวางรูปภาพของคอร์สนี้</p>
-                                  <p className="pl-4">• <strong>🔗 ดึงรูปจากภายนอกด้วย HTML:</strong> พิมพ์ <code className="text-slate-700 bg-white px-1.5 py-0.5 rounded font-mono">{`<img src="ใส่ลิงก์รูปภาพที่นี่" style="max-width:100%; border-radius:8px;"/>`}</code></p>
+                                  <p className="pl-4">• <strong>🖼️ แทรกรูปโปสเตอร์คอร์สอัตโนมัติ:</strong> พิมพ์ <code className="text-[#5B21B6] bg-white px-1.5 py-0.5 rounded font-mono font-extrabold">{`{course_poster}`}</code> ในตำแหน่งที่ต้องการวางรูปภาพของคอร์สนี้</p>
+                                  <p className="pl-4">• <strong>🔗 ดึงรูปจากภายนอกด้วย HTML:</strong> พิมพ์ <code className="text-[#4C3575] bg-white px-1.5 py-0.5 rounded font-mono">{`<img src="ใส่ลิงก์รูปภาพที่นี่" style="max-width:100%; border-radius:8px;"/>`}</code></p>
                                 </div>
                               </div>
 
-                              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-3 border-t border-[#E2E8F0]">
-                                <span className="text-[10px] text-slate-500 tabular-nums">
+                              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-3 border-t border-[#E9E4F5]">
+                                <span className="text-[10px] text-[#64748B] tabular-nums">
                                   💡 จดหมายข่าวสารนี้ จะกระจายไปยังอีเมลที่เชื่อมโยงกับโครงการทั้งสิ้น {registeredLength} ท่าน
                                 </span>
                                 <button
@@ -6448,7 +7839,7 @@ export default function AdminPortal({
                                     }
                                     setSendingBulkEmail(true);
                                     try {
-                                      const registeredEmails = matchedRegs.map(r => r.email);
+                                      const registeredEmails = attendingRegs.map(r => r.email);
                                       if (gasUrl) {
                                         const gasRes = await sendGasWebhook(gasUrl, {
                                           action: 'bulk',
@@ -6475,10 +7866,10 @@ export default function AdminPortal({
                                     }
                                   }}
                                   disabled={sendingBulkEmail || registeredLength === 0}
-                                  className="bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-50 text-white font-bold pl-5 pr-2 py-1.5 rounded-full text-xs transition duration-150 shadow-sm inline-flex items-center gap-2.5 min-h-[40px] cursor-pointer"
+                                  className="bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-50 text-white font-bold pl-5 pr-2 py-1.5 rounded-full text-xs transition duration-150 shadow-sm inline-flex items-center gap-2.5 min-h-[40px] cursor-pointer"
                                 >
                                   <span>{sendingBulkEmail ? 'กำลังจัดส่งจดหมายเตือน...' : `เริ่มส่งจดหมายถึงผู้จองสิทธิ์ (${registeredLength} คน)`}</span>
-                                  <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                                  <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                                     <ArrowRight className="w-3.5 h-3.5" />
                                   </span>
                                 </button>
@@ -6488,18 +7879,20 @@ export default function AdminPortal({
                         )}
 
                         {/* SUBTAB 4: FEEDBACK SURVEY CAMPAIGN */}
-                        {activeCourseSubTab === 'feedback' && (
-                          <div className="bg-[#F5F7FA] border border-[#E2E8F0] p-6 rounded-2xl space-y-4 animate-in fade-in duration-200 font-sans" id="subtab-feedback-email">
+                        {activeCourseSubTab === 'evaluation' && (() => {
+                          const courseEvals = unifiedEvaluations.filter(ev => ev.courseId === course.id && ev.feedback);
+                          return (
+                          <div className="bg-[#FAF8F5] border border-[#E9E4F5] p-6 rounded-2xl space-y-4 animate-in fade-in duration-200 font-sans" id="subtab-feedback-email">
                             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                               <div className="flex items-center gap-3">
-                                <div className="w-9 h-9 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                                <div className="w-9 h-9 rounded-full bg-[#EDE9FE] text-[#5B21B6] flex items-center justify-center shrink-0">
                                   <Mail className="h-4 w-4" />
                                 </div>
                                 <div>
-                                  <h4 className="text-sm font-extrabold text-[#071A4B]">
+                                  <h4 className="text-sm font-extrabold text-[#2E1F47]">
                                     ระบบติดตามผลการประเมินความพึงพอใจและสถิติสะสม
                                   </h4>
-                                  <p className="text-xs text-slate-500 mt-0.5">ประมวลผลประเมินผลผู้เข้ารับการอบรมรายหลักสูตร</p>
+                                  <p className="text-xs text-[#64748B] mt-0.5">ประมวลผลประเมินผลผู้เข้ารับการอบรมรายหลักสูตร</p>
                                 </div>
                               </div>
                               <span className="self-start sm:self-center text-[11px] font-bold bg-emerald-50 border border-emerald-200 text-emerald-700 px-3 py-1 rounded-full tabular-nums">
@@ -6508,54 +7901,53 @@ export default function AdminPortal({
                             </div>
 
                             {/* Aggregated Quick Metrics */}
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs">
-                              <div className="text-center p-2 border-r border-[#E2E8F0] last:border-0 flex flex-col justify-center">
-                                <span className="text-[10px] text-slate-400 font-bold uppercase block">ส่งผลประเมินสุทธิ</span>
-                                <span className="text-lg font-extrabold text-[#EA580C] tabular-nums">{matchedRegs.filter(r => r.feedback).length} / {checkedInLength} คน</span>
-                                <span className="text-[10px] text-slate-400 mt-0.5 tabular-nums">คิดประมวลผลเป็น {checkedInLength > 0 ? Math.round((matchedRegs.filter(r => r.feedback).length / checkedInLength) * 100) : 0}%</span>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white border border-[#E9E4F5] rounded-2xl p-4 shadow-xs">
+                              <div className="text-center p-2 border-r border-[#E9E4F5] last:border-0 flex flex-col justify-center">
+                                <span className="text-[10px] text-[#64748B] font-bold uppercase block">ส่งผลประเมินสุทธิ</span>
+                                <span className="text-lg font-extrabold text-[#EA580C] tabular-nums">{courseEvals.length} / {checkedInLength} คน</span>
+                                <span className="text-[10px] text-[#64748B] mt-0.5 tabular-nums">คิดประมวลผลเป็น {checkedInLength > 0 ? Math.round((courseEvals.length / checkedInLength) * 100) : 0}%</span>
                               </div>
 
-                              <div className="text-center p-2 border-r border-[#E2E8F0] last:border-0 flex flex-col justify-center">
-                                <span className="text-[10px] text-slate-400 font-bold uppercase block">คะแนนสะสมสุทธิ (เฉลี่ย)</span>
+                              <div className="text-center p-2 border-r border-[#E9E4F5] last:border-0 flex flex-col justify-center">
+                                <span className="text-[10px] text-[#64748B] font-bold uppercase block">คะแนนสะสมสุทธิ (เฉลี่ย)</span>
                                 <span className="text-lg font-extrabold text-emerald-600 tabular-nums">
                                   {(() => {
-                                    const feedList = matchedRegs.filter(r => r.feedback);
-                                    if (feedList.length === 0) return 'รอประเมิน';
-                                    const scoreSum = feedList.reduce((acc, curr) => acc + (curr.feedback?.satisfaction || 0), 0);
-                                    return `${(scoreSum / feedList.length).toFixed(2)} / 5.0`;
+                                    if (courseEvals.length === 0) return 'รอประเมิน';
+                                    const scoreSum = courseEvals.reduce((acc, curr) => acc + (curr.feedback?.satisfaction || 0), 0);
+                                    return `${(scoreSum / courseEvals.length).toFixed(2)} / 5.0`;
                                   })()}
                                 </span>
-                                <span className="text-[10px] text-slate-400 mt-0.5">จาก 5 ระดับสูงสุด</span>
+                                <span className="text-[10px] text-[#64748B] mt-0.5">จาก 5 ระดับสูงสุด</span>
                               </div>
 
                               <div className="text-center p-2 last:border-0 flex flex-col justify-center">
-                                <span className="text-[10px] text-slate-400 font-bold uppercase block">อัตราแนะนำจัดเพิ่มปีหน้า</span>
-                                <span className="text-lg font-extrabold text-[#071A4B] tabular-nums">
+                                <span className="text-[10px] text-[#64748B] font-bold uppercase block">อัตราแนะนำจัดเพิ่มปีหน้า</span>
+                                <span className="text-lg font-extrabold text-[#2E1F47] tabular-nums">
                                   {(() => {
-                                    const feedList = matchedRegs.filter(r => r.feedback && r.feedback.recommendation);
-                                    if (feedList.length === 0) return 'รอประเมิน';
-                                    const satisfiedNum = feedList.filter(r => (r.feedback?.recommendation || 0) >= 4).length;
-                                    return `${Math.round((satisfiedNum / feedList.length) * 100)}%`;
+                                    const recList = courseEvals.filter(r => r.feedback && r.feedback.recommendation);
+                                    if (recList.length === 0) return 'รอประเมิน';
+                                    const satisfiedNum = recList.filter(r => (r.feedback?.recommendation || 0) >= 4).length;
+                                    return `${Math.round((satisfiedNum / recList.length) * 100)}%`;
                                   })()}
                                 </span>
-                                <span className="text-[10px] text-slate-400 mt-0.5">พิกัดคะแนน 4-5 ดาว</span>
+                                <span className="text-[10px] text-[#64748B] mt-0.5">พิกัดคะแนน 4-5 ดาว</span>
                               </div>
                             </div>
 
                             {/* Evaluation Email form */}
                             <div className="space-y-4 pt-2">
                               <div className="space-y-1">
-                                <label className="text-[10px] font-bold text-slate-500 block">หัวหน้าเรื่องอีเมลส่งแบบประเมิน (Email Subject)</label>
+                                <label className="text-[10px] font-bold text-[#64748B] block">หัวหน้าเรื่องอีเมลส่งแบบประเมิน (Email Subject)</label>
                                 <input
                                   type="text"
                                   value={courseEvaluationSubject}
                                   onChange={(e) => setCourseEvaluationSubject(e.target.value)}
-                                  className="w-full bg-white border border-[#E2E8F0] p-3 rounded-xl text-xs font-bold text-[#071A4B] focus:outline-none focus:border-[#EA580C] min-h-[38px]"
+                                  className="w-full bg-white border border-[#DDD6FE] p-3 rounded-xl text-xs font-bold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                                 />
                               </div>
 
                               <div className="space-y-1.5">
-                                <label className="text-[10px] font-bold text-slate-500 block">เนื้อจดหมายข่าวชวนประเมินความพึงพอใจการอบรม (Visual Editor & HTML)</label>
+                                <label className="text-[10px] font-bold text-[#64748B] block">เนื้อจดหมายข่าวชวนประเมินความพึงพอใจการอบรม (Visual Editor & HTML)</label>
                                 <VisualHtmlEditor
                                   value={courseEvaluationMessage}
                                   onChange={setCourseEvaluationMessage}
@@ -6566,16 +7958,16 @@ export default function AdminPortal({
                                   placeholder="เขียนเนื้อหาขอความอนุเคราะห์ตอบประเมินที่นี่..."
                                 />
                                 <ImageToHtmlHelper onInsert={(htmlImg) => setCourseEvaluationMessage(prev => prev + "\n" + htmlImg + "\n")} />
-                                <div className="mt-1 bg-orange-50/50 border border-orange-200/70 p-3 rounded-xl text-[11px] text-slate-600 space-y-1">
-                                  <p className="font-bold text-[#071A4B] flex items-center gap-1">✨ เคล็ดลับการแต่งข้อความและแทรกรูปภาพ:</p>
+                                <div className="mt-1 bg-[#FFF9F5] border border-[#FED7AA] p-3 rounded-xl text-[11px] text-[#4C3575] space-y-1">
+                                  <p className="font-bold text-[#2E1F47] flex items-center gap-1">✨ เคล็ดลับการแต่งข้อความและแทรกรูปภาพ:</p>
                                   <p className="pl-4">• <strong>ตัวแปรอัตโนมัติ:</strong> <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold">{`{course_title}`}</code>, <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold">{`{date_time}`}</code>, <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold">{`{survey_link}`}</code></p>
-                                  <p className="pl-4">• <strong>🖼️ แทรกรูปโปสเตอร์คอร์สอัตโนมัติ:</strong> พิมพ์ <code className="text-[#071A4B] bg-white px-1.5 py-0.5 rounded font-mono font-extrabold">{`{course_poster}`}</code> ในตำแหน่งที่ต้องการวางรูปภาพของคอร์สนี้</p>
-                                  <p className="pl-4">• <strong>🔗 ดึงรูปจากภายนอกด้วย HTML:</strong> พิมพ์ <code className="text-slate-700 bg-white px-1.5 py-0.5 rounded font-mono">{`<img src="ใส่ลิงก์รูปภาพที่นี่" style="max-width:100%; border-radius:8px;"/>`}</code></p>
+                                  <p className="pl-4">• <strong>🖼️ แทรกรูปโปสเตอร์คอร์สอัตโนมัติ:</strong> พิมพ์ <code className="text-[#5B21B6] bg-white px-1.5 py-0.5 rounded font-mono font-extrabold">{`{course_poster}`}</code> ในตำแหน่งที่ต้องการวางรูปภาพของคอร์สนี้</p>
+                                  <p className="pl-4">• <strong>🔗 ดึงรูปจากภายนอกด้วย HTML:</strong> พิมพ์ <code className="text-[#4C3575] bg-white px-1.5 py-0.5 rounded font-mono">{`<img src="ใส่ลิงก์รูปภาพที่นี่" style="max-width:100%; border-radius:8px;"/>`}</code></p>
                                 </div>
                               </div>
 
-                              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-3 border-t border-[#E2E8F0]">
-                                <span className="text-[10px] text-slate-500 tabular-nums">
+                              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-3 border-t border-[#E9E4F5]">
+                                <span className="text-[10px] text-[#64748B] tabular-nums">
                                   👉 ข้อเสนอแนะความพึงพอใจนี้ จะกระจายส่งไปยัง {checkedInLength} ท่านที่บันทึกข้อมูลเข้าร่วมเช็คอินแล้วเท่านั้น
                                 </span>
                                 <button
@@ -6618,10 +8010,10 @@ export default function AdminPortal({
                                     }
                                   }}
                                   disabled={sendingBulkEmail || checkedInLength === 0}
-                                  className="bg-[#071A4B] hover:bg-[#0D2566] disabled:opacity-50 text-white font-bold pl-5 pr-2 py-1.5 rounded-full text-xs transition duration-150 shadow-sm inline-flex items-center gap-2.5 min-h-[40px] cursor-pointer"
+                                  className="bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-50 text-white font-bold pl-5 pr-2 py-1.5 rounded-full text-xs transition duration-150 shadow-sm inline-flex items-center gap-2.5 min-h-[40px] cursor-pointer"
                                 >
                                   <span>{sendingBulkEmail ? 'กำลังกระจายคำชวนประเมิน...' : `ส่งแบบประเมินความพึงพอใจ (${checkedInLength} คน)`}</span>
-                                  <span className="w-7 h-7 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                                  <span className="w-7 h-7 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                                     <ArrowRight className="w-3.5 h-3.5" />
                                   </span>
                                 </button>
@@ -6629,23 +8021,23 @@ export default function AdminPortal({
                             </div>
 
                             {/* Feedbacks comments list */}
-                            {matchedRegs.filter(r => r.feedback).length > 0 && (
+                            {courseEvals.length > 0 && (
                               <div className="space-y-2 mt-5">
-                                <h5 className="text-xs font-bold text-[#071A4B] uppercase tabular-nums">ความคิดเห็นจากแบบประเมินความพึงพอใจล่าสุด ({matchedRegs.filter(r => r.feedback).length} รายการ)</h5>
+                                <h5 className="text-xs font-bold text-[#2E1F47] uppercase tabular-nums">ความคิดเห็นจากแบบประเมินความพึงพอใจล่าสุด ({courseEvals.length} รายการ)</h5>
                                 <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                                  {matchedRegs.filter(r => r.feedback).map((r, idx) => (
-                                    <div key={idx} className="bg-white p-3 rounded-xl border border-[#E2E8F0] text-xs transition hover:bg-[#F5F7FA]">
-                                      <div className="flex justify-between font-bold text-[#071A4B]">
+                                  {courseEvals.map((r, idx) => (
+                                    <div key={r.id || idx} className="bg-white p-3 rounded-xl border border-[#E9E4F5] text-xs transition hover:bg-[#FAF8F5]">
+                                      <div className="flex justify-between font-bold text-[#2E1F47]">
                                         <span>{r.name} ({r.department})</span>
                                         <div className="flex gap-1.5 items-center tabular-nums">
                                           <span className="text-[#EA580C] font-extrabold">⭐ {r.feedback?.satisfaction} / 5</span>
                                           {r.feedback?.recommendation && (
-                                            <span className="text-[#071A4B] font-extrabold">| ความประสงค์แนะนำ: {r.feedback.recommendation} ดาว</span>
+                                            <span className="text-[#5B21B6] font-extrabold">| ความประสงค์แนะนำ: {r.feedback.recommendation} ดาว</span>
                                           )}
                                         </div>
                                       </div>
                                       {r.feedback?.comments && (
-                                        <p className="text-slate-600 mt-1 italic pl-1 font-semibold">" {r.feedback.comments} "</p>
+                                        <p className="text-[#4C3575] mt-1 italic pl-1 font-semibold">" {r.feedback.comments} "</p>
                                       )}
                                     </div>
                                   ))}
@@ -6653,7 +8045,8 @@ export default function AdminPortal({
                               </div>
                             )}
                           </div>
-                        )}
+                          );
+                        })()}
 
                       </div>
                     );
@@ -6667,19 +8060,25 @@ export default function AdminPortal({
     /* APPLICANTS TAB (รายชื่อผู้สมัครอบรมและการจัดการเช็คอิน) */
     (() => {
        const selectedCourse = courses.find(c => c.id === selectedCourseId);
-       const courseRegs = registrations
+       const courseRegs = genuineRegistrations
          .filter(r => r.courseId === selectedCourseId)
          .sort((a, b) => {
            const timeA = a.registeredAt ? new Date(a.registeredAt).getTime() : 0;
            const timeB = b.registeredAt ? new Date(b.registeredAt).getTime() : 0;
            return timeA - timeB;
          });
-       
+
+       const attendingCourseRegs = courseRegs.filter(isAttendingRegistration);
+       const declinedCourseRegs = courseRegs.filter(r => !isAttendingRegistration(r));
+
        const filteredRegs = courseRegs.filter(r => {
          const p = personnel.find(x => x.id === r.personnelId || (r.email && x.email && x.email.toLowerCase() === r.email.toLowerCase()));
          const pCurriculum = getDisplayCurriculum(p?.curriculum, p?.department);
          const pPosition = p?.position || r.position || '';
-         if (applicantStatusFilter === 'checkedIn' && !r.checkedIn) return false;
+         const isAttending = isAttendingRegistration(r);
+         if (applicantStatusFilter === 'attending' && !isAttending) return false;
+         if (applicantStatusFilter === 'checkedIn' && (!isAttending || !r.checkedIn)) return false;
+         if (applicantStatusFilter === 'declined' && isAttending) return false;
          if (applicantSearchQuery.trim()) {
            const q = applicantSearchQuery.toLowerCase();
            return (
@@ -6688,13 +8087,14 @@ export default function AdminPortal({
              (r.email || '').toLowerCase().includes(q) ||
              pPosition.toLowerCase().includes(q) ||
              (r.department || '').toLowerCase().includes(q) ||
+             (r.declineReason || '').toLowerCase().includes(q) ||
              pCurriculum.toLowerCase().includes(q)
            );
          }
          return true;
        });
 
-       const checkedInParticipantsSorted = [...courseRegs]
+       const checkedInParticipantsSorted = [...attendingCourseRegs]
          .filter(r => r.checkedIn && r.checkedInAt)
          .sort((a, b) => new Date(a.checkedInAt!).getTime() - new Date(b.checkedInAt!).getTime());
 
@@ -6750,8 +8150,8 @@ export default function AdminPortal({
          try {
            const CHUNK_SIZE = 450;
            const selectedSet = new Set(selectedIds);
-           const remainingCount = registrations.filter(
-             r => r.courseId === selectedCourse.id && !selectedSet.has(r.id) && r.source !== 'imported'
+           const remainingCount = genuineRegistrations.filter(
+             r => r.courseId === selectedCourse.id && !selectedSet.has(r.id) && isAttendingRegistration(r)
            ).length;
 
            const totalChunks = Math.ceil(selectedIds.length / CHUNK_SIZE);
@@ -6805,17 +8205,17 @@ export default function AdminPortal({
        return (
          <div className="space-y-6" id="applicants-tab-content">
            {/* Title & Buttons Grid Block */}
-           <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] p-6 rounded-2xl shadow-sm flex flex-col xl:flex-row justify-between items-start gap-6">
+           <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] p-6 rounded-3xl shadow-sm flex flex-col xl:flex-row justify-between items-start gap-6">
              {/* Left Column: Title Block */}
              <div>
                <p className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-2">
-                 <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                 <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                  Participant Registry
                </p>
-               <h1 className="text-2xl md:text-3xl font-extrabold text-[#071A4B] tracking-tight leading-tight mt-1">
-                 รายชื่อ<span className="text-[#F97316]">ผู้ลงทะเบียน</span>
+               <h1 className="text-2xl md:text-3xl font-extrabold text-[#2E1F47] tracking-tight leading-tight mt-1">
+                 รายชื่อ<span className="text-[#EA580C]">ผู้ลงทะเบียน</span>
                </h1>
-               <p className="text-xs text-slate-500 font-semibold mt-2 max-w-sm leading-relaxed">
+               <p className="text-xs text-[#64748B] font-semibold mt-2 max-w-sm leading-relaxed">
                  ตรวจสอบและจัดการรายชื่อบุคลากรที่สมัครเข้าร่วมอบรม
                </p>
              </div>
@@ -6836,7 +8236,7 @@ export default function AdminPortal({
                      );
                      setShowCertificateModal(true);
                    }}
-                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] font-bold rounded-full text-xs transition hover:bg-slate-50 min-h-[38px] shadow-xs cursor-pointer"
+                   className="flex items-center gap-1.5 px-3.5 py-2 bg-[#FFF9F5] border border-[#FED7AA] hover:bg-[#FFF4EC] text-[#9A3412] font-bold rounded-full text-xs transition min-h-[38px] shadow-xs cursor-pointer"
                  >
                    <Award className="h-3.5 w-3.5 text-[#EA580C]" />
                    <span>ส่งใบ Certificate</span>
@@ -6854,9 +8254,9 @@ export default function AdminPortal({
                      );
                      setShowReminderModal(true);
                    }}
-                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] font-bold rounded-full text-xs transition hover:bg-slate-50 min-h-[38px] shadow-xs cursor-pointer"
+                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#DDD6FE] hover:bg-[#F5F3FF] text-[#2E1F47] font-bold rounded-full text-xs transition min-h-[38px] shadow-xs cursor-pointer"
                  >
-                   <Mail className="h-3.5 w-3.5 text-[#071A4B]" />
+                   <Mail className="h-3.5 w-3.5 text-[#7C3AED]" />
                    <span>ส่งอีเมลแจ้งเตือน</span>
                  </button>
 
@@ -6872,7 +8272,7 @@ export default function AdminPortal({
                      );
                      setShowEvaluationModal(true);
                    }}
-                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] font-bold rounded-full text-xs transition hover:bg-slate-50 min-h-[38px] shadow-xs cursor-pointer"
+                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#DDD6FE] hover:bg-[#F5F3FF] text-[#2E1F47] font-bold rounded-full text-xs transition min-h-[38px] shadow-xs cursor-pointer"
                  >
                    <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
                    <span>ส่งแบบประเมินผล</span>
@@ -6882,9 +8282,9 @@ export default function AdminPortal({
                  <button
                    type="button"
                    onClick={handleDownloadActualAttendees}
-                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] font-bold rounded-full text-xs transition hover:bg-slate-50 min-h-[38px] shadow-xs cursor-pointer"
+                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#DDD6FE] hover:bg-[#F5F3FF] text-[#2E1F47] font-bold rounded-full text-xs transition min-h-[38px] shadow-xs cursor-pointer"
                  >
-                   <Download className="h-3.5 w-3.5 text-slate-500" />
+                   <Download className="h-3.5 w-3.5 text-[#64748B]" />
                    <span>ดาวน์โหลดที่มาอบรมจริง</span>
                  </button>
 
@@ -6892,9 +8292,9 @@ export default function AdminPortal({
                  <button
                    type="button"
                    onClick={handleDownloadEvaluations}
-                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] font-bold rounded-full text-xs transition hover:bg-slate-50 min-h-[38px] shadow-xs cursor-pointer"
+                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#DDD6FE] hover:bg-[#F5F3FF] text-[#2E1F47] font-bold rounded-full text-xs transition min-h-[38px] shadow-xs cursor-pointer"
                  >
-                   <Download className="h-3.5 w-3.5 text-[#071A4B]" />
+                   <Download className="h-3.5 w-3.5 text-[#7C3AED]" />
                    <span>ดาวน์โหลดผลประเมิน</span>
                  </button>
                </div>
@@ -6902,28 +8302,50 @@ export default function AdminPortal({
                {/* Row 2 of buttons: Filter all / checkedIn, Export CSV, Refresh/Update index, QR Code Check-in */}
                <div className="flex flex-wrap gap-2 justify-end items-center w-full">
                  {/* Segmented Control filters */}
-                 <div className="flex bg-[#F5F7FA] p-1 rounded-full border border-[#E2E8F0]">
+                 <div className="flex flex-wrap bg-[#F5F3FF] p-1 rounded-full border border-[#DDD6FE] gap-0.5 tabular-nums">
                    <button
                      type="button"
                      onClick={() => setApplicantStatusFilter('all')}
-                     className={`px-4 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
+                     className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
                        applicantStatusFilter === 'all'
-                         ? 'bg-[#071A4B] text-white shadow-xs'
-                         : 'text-slate-600 hover:text-[#071A4B]'
+                         ? 'bg-[#7C3AED] text-white shadow-xs'
+                         : 'text-[#4C3575] hover:text-[#2E1F47]'
                      }`}
                    >
-                     ทั้งหมด
+                     ทั้งหมด ({courseRegs.length})
+                   </button>
+                   <button
+                     type="button"
+                     onClick={() => setApplicantStatusFilter('attending')}
+                     className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
+                       applicantStatusFilter === 'attending'
+                         ? 'bg-[#7C3AED] text-white shadow-xs'
+                         : 'text-[#4C3575] hover:text-[#2E1F47]'
+                     }`}
+                   >
+                     ลงทะเบียนเข้าร่วม ({attendingCourseRegs.length})
                    </button>
                    <button
                      type="button"
                      onClick={() => setApplicantStatusFilter('checkedIn')}
-                     className={`px-4 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
+                     className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
                        applicantStatusFilter === 'checkedIn'
-                         ? 'bg-[#071A4B] text-white shadow-xs'
-                         : 'text-slate-600 hover:text-[#071A4B]'
+                         ? 'bg-[#7C3AED] text-white shadow-xs'
+                         : 'text-[#4C3575] hover:text-[#2E1F47]'
                      }`}
                    >
-                     มาอบรมจริง
+                     มาอบรมจริง ({attendingCourseRegs.filter(r => r.checkedIn).length})
+                   </button>
+                   <button
+                     type="button"
+                     onClick={() => setApplicantStatusFilter('declined')}
+                     className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
+                       applicantStatusFilter === 'declined'
+                         ? 'bg-rose-600 text-white shadow-xs'
+                         : 'text-rose-700 hover:bg-rose-50'
+                     }`}
+                   >
+                     ไม่สามารถเข้าร่วม ({declinedCourseRegs.length})
                    </button>
                  </div>
 
@@ -6932,7 +8354,7 @@ export default function AdminPortal({
                    type="button"
                    onClick={() => {
                      if (!selectedCourseId) { alert('กรุณาเลือกหลักสูตรที่ต้องการจัดการด้านล่างก่อนค่ะ'); return; }
-                     const matched = registrations
+                     const matched = genuineRegistrations
                        .filter(r => r.courseId === selectedCourseId)
                        .sort((a, b) => {
                          const timeA = a.registeredAt ? new Date(a.registeredAt).getTime() : 0;
@@ -6943,7 +8365,11 @@ export default function AdminPortal({
                        alert('ไม่มีข้อมูลผู้สมัครที่ต้องการส่งออกค่ะ');
                        return;
                      }
-                     const csvHeaders = ['รหัสบุคลากร', 'ชื่อ-นามสกุล', 'ตำแหน่ง', 'อีเมล', 'สังกัด/หน่วยงาน', 'หลักสูตร', 'เช็คอินเข้างาน', 'เช็คอินเมื่อ', 'ประเมินแล้ว', 'ความพึงพอใจ'];
+                     const selCourse = courses.find(c => c.id === selectedCourseId);
+                     const csvHeaders = [
+                       'รหัสบุคลากร', 'ชื่อ-นามสกุล', 'ตำแหน่ง', 'อีเมล', 'สังกัด/หน่วยงาน', 'หลักสูตร', 'สถานะการเข้าร่วม', 'เหตุผลที่ไม่สามารถเข้าร่วม', 'เช็คอินเข้างาน', 'เช็คอินเมื่อ', 'ประเมินแล้ว', 'ความพึงพอใจ',
+                       ...getCoursePreQuestionHeaders(selCourse)
+                     ];
                      const csvRows = matched.map(r => {
                        const p = personnel.find(x => (r.personnelId && x.id === r.personnelId) || (r.email && x.email && x.email.toLowerCase() === r.email.toLowerCase()));
                        const pId = p?.id || r.personnelId || '-';
@@ -6952,6 +8378,7 @@ export default function AdminPortal({
                        const pEmail = p?.email || r.email || '-';
                        const pDept = p?.department || r.department || '-';
                        const pCurriculum = getDisplayCurriculum(p?.curriculum, pDept);
+                       const isAttending = isAttendingRegistration(r);
 
                        return [
                          pId, 
@@ -6960,16 +8387,18 @@ export default function AdminPortal({
                          pEmail, 
                          pDept, 
                          pCurriculum,
-                         r.checkedIn ? 'YES' : 'NO', 
-                         r.checkedInAt || '',
+                         getRegistrationAttendanceLabel(r),
+                         getRegistrationDeclineReason(r),
+                         isAttending && r.checkedIn ? 'YES' : 'NO', 
+                         isAttending && r.checkedInAt ? r.checkedInAt : '',
                          r.feedback ? 'YES' : 'NO', 
-                         r.feedback?.satisfaction || ''
+                         r.feedback?.satisfaction ? String(r.feedback.satisfaction) : '',
+                         ...getRegistrationPreAnswerCells(r, selCourse)
                        ];
                      });
-                     const selCourse = courses.find(c => c.id === selectedCourseId);
                      downloadCSV(`registrations_${selCourse?.title || 'course'}.csv`, csvHeaders, csvRows);
                    }}
-                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] font-bold rounded-full text-xs transition hover:bg-slate-50 min-h-[38px] shadow-xs cursor-pointer"
+                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#DDD6FE] hover:bg-[#F5F3FF] text-[#2E1F47] font-bold rounded-full text-xs transition min-h-[38px] shadow-xs cursor-pointer"
                  >
                    <Download className="h-3.5 w-3.5 text-[#EA580C]" />
                    <span>ส่งออก รายชื่อสมัคร (CSV)</span>
@@ -6981,9 +8410,9 @@ export default function AdminPortal({
                    onClick={() => {
                      alert('ระบบได้อัปเดตและจัดระเบียบลำดับการสมัครและเช็คอินเรียบร้อยแล้วค่ะ');
                    }}
-                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] font-bold rounded-full text-xs transition hover:bg-slate-50 min-h-[38px] shadow-xs cursor-pointer"
+                   className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#DDD6FE] hover:bg-[#F5F3FF] text-[#2E1F47] font-bold rounded-full text-xs transition min-h-[38px] shadow-xs cursor-pointer"
                  >
-                   <RotateCw className="h-3.5 w-3.5 text-slate-500" />
+                   <RotateCw className="h-3.5 w-3.5 text-[#64748B]" />
                    <span>ปรับปรุงลำดับที่</span>
                  </button>
 
@@ -6999,9 +8428,9 @@ export default function AdminPortal({
                      setQrCourse(selCourse);
                      setShowQrModal(true);
                    }}
-                   className="flex items-center gap-1.5 px-4 py-2 bg-[#071A4B] hover:bg-[#0D2566] text-white font-bold rounded-full text-xs transition min-h-[38px] shadow-sm cursor-pointer"
+                   className="flex items-center gap-1.5 px-4 py-2 bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold rounded-full text-xs transition min-h-[38px] shadow-sm cursor-pointer"
                  >
-                   <QrCode className="h-4 w-4 text-[#F97316]" />
+                   <QrCode className="h-4 w-4 text-[#FED7AA]" />
                    <span>QR Code Check-in</span>
                   </button>
 
@@ -7017,7 +8446,7 @@ export default function AdminPortal({
                       setQrCourse(selCourse);
                       setShowEvalQrModal(true);
                     }}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] font-bold rounded-full text-xs transition min-h-[38px] shadow-xs cursor-pointer"
+                    className="flex items-center gap-1.5 px-4 py-2 bg-white border border-[#DDD6FE] hover:bg-[#F5F3FF] text-[#2E1F47] font-bold rounded-full text-xs transition min-h-[38px] shadow-xs cursor-pointer"
                   >
                     <QrCode className="h-4 w-4 text-emerald-600" />
                     <span>QR Code แบบประเมิน</span>
@@ -7031,15 +8460,17 @@ export default function AdminPortal({
                         return;
                       }
                       setManualRegisterForm({ personnelId: '', name: '', email: '', department: '' });
+                      setManualPreAnswers({});
+                      setManualPreTouched({});
                       setManualRegisterError('');
                       setManualSearchQuery('');
                       setShowManualRegisterModal(true);
                     }}
-                    className="flex items-center gap-2 pl-4 pr-1.5 py-1.5 bg-[#F97316] hover:bg-[#EA580C] text-white font-bold rounded-full text-xs transition min-h-[38px] shadow-sm cursor-pointer"
+                    className="flex items-center gap-2 pl-4 pr-1.5 py-1.5 bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold rounded-full text-xs transition min-h-[38px] shadow-sm cursor-pointer"
                     id="btn-add-participant-manual"
                   >
                     <span>เพิ่มผู้เข้าอบรม (Manual)</span>
-                    <span className="w-6 h-6 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                    <span className="w-6 h-6 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                       <ArrowRight className="h-3.5 w-3.5" />
                     </span>
                  </button>
@@ -7047,23 +8478,54 @@ export default function AdminPortal({
              </div>
            </div>
 
+           {/* Conditional Legacy Dummy Evaluation Records Cleanup Banner */}
+           {legacyDummyRegistrations.length > 0 && (
+             <div
+               className="bg-[#FFF4EC] border border-[#FED7AA] rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs"
+               id="banner-purge-legacy-dummies"
+             >
+               <div className="flex items-start gap-3">
+                 <div className="w-10 h-10 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0 shadow-xs">
+                   <AlertTriangle className="h-5 w-5" />
+                 </div>
+                 <div className="space-y-1">
+                   <h3 className="text-xs sm:text-sm font-extrabold text-[#9A3412] tabular-nums">
+                     พบข้อมูลผู้ประเมินนำเข้าตกค้างในคอลเลกชันรายชื่อ ({legacyDummyRegistrations.length} รายการ)
+                   </h3>
+                   <p className="text-[11px] text-[#7C2D12] font-medium leading-relaxed">
+                     ระบบได้ซ่อนรายชื่อจำลอง (เช่น IMP-* / ผู้ประเมินนำเข้า) ออกจากตารางผู้ลงทะเบียนและตัวนับที่นั่งแล้ว ท่านสามารถกดปุ่มด้านขวาเพื่อลบเอกสารตกค้างเหล่านี้ออกจากฐานข้อมูลได้อย่างถาวรโดยไม่กระทบผลประเมินค่ะ
+                   </p>
+                 </div>
+               </div>
+               <button
+                 type="button"
+                 onClick={() => setShowPurgeDummyModal(true)}
+                 className="px-4 py-2.5 bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold rounded-full text-xs transition shadow-sm flex items-center gap-2 shrink-0 cursor-pointer tabular-nums self-start sm:self-center"
+                 id="btn-open-purge-legacy-dummies"
+               >
+                 <Trash2 className="h-3.5 w-3.5" />
+                 <span>ล้างรายชื่อผู้ประเมินนำเข้าตกค้าง ({legacyDummyRegistrations.length} รายการ)</span>
+               </button>
+             </div>
+           )}
+
            {/* Search & Selector Row */}
-           <div className="flex flex-col md:flex-row items-center justify-between gap-4 bg-white border border-[#E2E8F0] p-4 rounded-2xl shadow-sm">
+           <div className="flex flex-col md:flex-row items-center justify-between gap-4 bg-white border border-[#E9E4F5] p-4 rounded-2xl shadow-sm">
              {/* Search input on left */}
              <div className="relative w-full md:w-96">
-               <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+               <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]" />
                <input
                  type="text"
                  placeholder="ค้นหาชื่อ, รหัส หรือหน่วยงาน..."
                  value={applicantSearchQuery}
                  onChange={(e) => setApplicantSearchQuery(e.target.value)}
-                 className="w-full bg-[#F5F7FA] border border-[#E2E8F0] pl-10 pr-4 py-2.5 rounded-full text-xs text-[#071A4B] focus:outline-none focus:ring-2 focus:ring-[#EA580C]/20 focus:border-[#EA580C] min-h-[40px]"
+                 className="w-full bg-[#FAF8F5] border border-[#DDD6FE] pl-10 pr-4 py-2.5 rounded-full text-xs text-[#2E1F47] focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/20 focus:border-[#7C3AED] min-h-[40px]"
                />
              </div>
 
              {/* Select course & Count on right */}
              <div className="flex flex-wrap items-center gap-3 w-full md:w-auto justify-end">
-               <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 bg-[#F5F7FA] border border-[#E2E8F0] px-3.5 py-2 rounded-full hover:bg-slate-100 transition cursor-pointer select-none">
+               <label className="flex items-center gap-1.5 text-[11px] font-bold text-[#4C3575] bg-[#F5F3FF] border border-[#DDD6FE] px-3.5 py-2 rounded-full hover:bg-[#EDE9FE] transition cursor-pointer select-none">
                  <input
                    type="checkbox"
                    checked={showArchivedInDropdown}
@@ -7073,7 +8535,7 @@ export default function AdminPortal({
                  <span className="tabular-nums">แสดงหลักสูตรที่จัดเก็บแล้ว ({courses.filter(c => c.archived).length})</span>
                </label>
 
-               <div className="flex items-center gap-2 bg-white border border-[#E2E8F0] px-4 py-2 rounded-full shadow-xs">
+               <div className="flex items-center gap-2 bg-white border border-[#DDD6FE] px-4 py-2 rounded-full shadow-xs">
                  <Filter className="h-3.5 w-3.5 text-[#EA580C]" />
                  <select
                    value={selectedCourseId}
@@ -7081,7 +8543,7 @@ export default function AdminPortal({
                      setSelectedCourseId(e.target.value);
                      setSelectedRegIds({}); // Clear selection on course change
                    }}
-                   className="bg-transparent border-none p-0 text-xs font-bold text-[#071A4B] focus:outline-none cursor-pointer max-w-xs md:max-w-md"
+                   className="bg-transparent border-none p-0 text-xs font-bold text-[#2E1F47] focus:outline-none cursor-pointer max-w-xs md:max-w-md"
                  >
                    <option value="">-- เลือกหลักสูตรฝึกอบรมสัมมนา --</option>
                    {courses.filter(c => !c.archived || c.id === selectedCourseId || showArchivedInDropdown).map(c => (
@@ -7092,7 +8554,7 @@ export default function AdminPortal({
                  </select>
                </div>
                
-               <span className="text-xs font-bold text-[#071A4B] bg-[#F5F7FA] border border-[#E2E8F0] px-3.5 py-2 rounded-full tabular-nums">
+               <span className="text-xs font-bold text-[#5B21B6] bg-[#EDE9FE] border border-[#DDD6FE] px-3.5 py-2 rounded-full tabular-nums">
                  พบ {filteredRegs.length} รายการ
                </span>
 
@@ -7114,24 +8576,24 @@ export default function AdminPortal({
            </div>
 
            {/* Main Registration Table list */}
-           <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden">
+           <div className="bg-white border border-[#E9E4F5] rounded-3xl shadow-sm overflow-hidden">
              {!selectedCourseId ? (
-               <div className="py-16 text-center text-slate-500 space-y-3">
-                 <div className="w-12 h-12 rounded-full bg-[#F5F7FA] border border-[#E2E8F0] flex items-center justify-center mx-auto">
-                   <FileSpreadsheet className="h-6 w-6 text-[#071A4B]" />
+               <div className="py-16 text-center text-[#64748B] space-y-3">
+                 <div className="w-12 h-12 rounded-full bg-[#F5F3FF] border border-[#DDD6FE] flex items-center justify-center mx-auto">
+                   <FileSpreadsheet className="h-6 w-6 text-[#7C3AED]" />
                  </div>
-                 <p className="text-xs font-bold text-[#071A4B]">กรุณาเลือกหลักสูตรฝึกอบรมสัมมนาด้านบน เพื่อตรวจสอบรายชื่อและจัดการเข้างานค่ะ</p>
+                 <p className="text-xs font-bold text-[#2E1F47]">กรุณาเลือกหลักสูตรฝึกอบรมสัมมนาด้านบน เพื่อตรวจสอบรายชื่อและจัดการเข้างานค่ะ</p>
                </div>
              ) : filteredRegs.length === 0 ? (
-               <div className="py-16 text-center text-slate-500 space-y-2">
-                 <p className="text-xs font-bold text-[#071A4B]">ไม่พบข้อมูลรายชื่อผู้ลงทะเบียนที่ตรงกับข้อจำกัดการค้นหาของคุณค่ะ</p>
-                 <p className="text-[11px] text-slate-400">กรุณากรอกข้อมูลสแกนใหม่ หรือเปลี่ยนประเภทการคัดกรอง</p>
+               <div className="py-16 text-center text-[#64748B] space-y-2">
+                 <p className="text-xs font-bold text-[#2E1F47]">ไม่พบข้อมูลรายชื่อผู้ลงทะเบียนที่ตรงกับข้อจำกัดการค้นหาของคุณค่ะ</p>
+                 <p className="text-[11px] text-[#64748B]">กรุณากรอกข้อมูลสแกนใหม่ หรือเปลี่ยนประเภทการคัดกรอง</p>
                </div>
              ) : (
                <div className="overflow-x-auto">
                  <table className="w-full text-left border-collapse">
                    <thead>
-                     <tr className="bg-[#F5F7FA] text-[10px] font-black uppercase tracking-wider text-[#071A4B] border-b border-[#E2E8F0]">
+                     <tr className="bg-[#F5F3FF] text-[10px] font-black uppercase tracking-wider text-[#2E1F47] border-b border-[#E9E4F5]">
                        <th className="py-4 px-5 text-center w-12">
                          <input
                            type="checkbox"
@@ -7148,11 +8610,21 @@ export default function AdminPortal({
                        <th className="py-4 px-3">หน่วยงาน</th>
                        <th className="py-4 px-3 text-[#EA580C]">หลักสูตร</th>
                        <th className="py-4 px-3">อีเมล</th>
-                       <th className="py-4 px-3 text-center w-40">สถานะ</th>
+                       {selectedCourse?.requireNoticeAck && (
+                         <th className="py-4 px-3 text-center text-[#5B21B6]">รับทราบเงื่อนไข</th>
+                       )}
+                       {(selectedCourse?.preQuestions || []).map((pq, pqIdx) => (
+                         <th key={pq.id} className="py-4 px-3 text-[#EA580C] max-w-[180px]" title={pq.question}>
+                           <span className="line-clamp-2">{pq.question || `คำถาม #${pqIdx + 1}`}</span>
+                         </th>
+                       ))}
+                       <th className="py-4 px-3 text-center">สถานะการเข้าร่วม</th>
+                       <th className="py-4 px-3">เหตุผลที่ไม่สามารถเข้าร่วม</th>
+                       <th className="py-4 px-3 text-center w-40">สถานะเช็คอิน</th>
                        <th className="py-4 px-5 text-right w-24">การจัดการ</th>
                      </tr>
                    </thead>
-                   <tbody className="divide-y divide-[#E2E8F0] text-xs text-slate-700 tabular-nums">
+                   <tbody className="divide-y divide-[#E9E4F5] text-xs text-[#4C3575] tabular-nums">
                      {filteredRegs.map((participant, idx) => {
                        const checkInNum = getCheckInNumber(participant.id);
                        const appNum = getApplicationNumber(idx);
@@ -7163,9 +8635,10 @@ export default function AdminPortal({
                        const displayEmail = p?.email || participant.email || '-';
                        const displayDept = p?.department || participant.department || '-';
                        const displayCurriculum = getDisplayCurriculum(p?.curriculum, displayDept);
+                       const isAttending = isAttendingRegistration(participant);
                        
                        return (
-                         <tr key={participant.id} className="hover:bg-slate-50/70 transition duration-75">
+                         <tr key={participant.id} className={`transition duration-75 ${!isAttending ? 'bg-rose-50/40 hover:bg-rose-50/70' : 'hover:bg-[#FAF8F5]'}`}>
                            <td className="py-3 px-5 text-center">
                              <input
                                type="checkbox"
@@ -7174,46 +8647,84 @@ export default function AdminPortal({
                                className="rounded text-[#EA580C] focus:ring-[#EA580C] h-4 w-4 shadow-sm cursor-pointer"
                              />
                            </td>
-                           <td className="py-3 px-3 text-center font-mono font-bold text-slate-400">{appNum}</td>
+                           <td className="py-3 px-3 text-center font-mono font-bold text-[#64748B]">{appNum}</td>
                            <td className="py-3 px-3 text-center font-mono font-bold text-[#EA580C]">
-                             {participant.checkedIn ? checkInNum : '-'}
+                             {isAttending && participant.checkedIn ? checkInNum : '-'}
                            </td>
-                           <td className="py-3 px-3 font-mono font-bold text-[#071A4B]">{displayId}</td>
-                           <td className="py-3 px-3 font-extrabold text-[#071A4B]">{displayName}</td>
-                           <td className="py-3 px-3 text-slate-600 font-medium">{displayPosition}</td>
-                           <td className="py-3 px-3 text-slate-600 font-semibold">{displayDept}</td>
-                           <td className="py-3 px-3 font-medium text-[#EA580C]">
-                             <span className="bg-orange-50 border border-orange-200 rounded-md px-2.5 py-1 inline-block max-w-[280px] whitespace-normal break-words leading-normal text-[11px]" title={displayCurriculum}>
+                           <td className="py-3 px-3 font-mono font-bold text-[#2E1F47]">{displayId}</td>
+                           <td className="py-3 px-3 font-extrabold text-[#2E1F47]">{displayName}</td>
+                           <td className="py-3 px-3 text-[#4C3575] font-medium">{displayPosition}</td>
+                           <td className="py-3 px-3 text-[#4C3575] font-semibold">{displayDept}</td>
+                           <td className="py-3 px-3 font-medium text-[#9A3412]">
+                             <span className="bg-[#FFF4EC] border border-[#FED7AA] rounded-lg px-2.5 py-1 inline-block max-w-[280px] whitespace-normal break-words leading-normal text-[11px]" title={displayCurriculum}>
                                {displayCurriculum}
                              </span>
                            </td>
-                           <td className="py-3 px-3 font-mono text-slate-500">{displayEmail}</td>
+                           <td className="py-3 px-3 font-mono text-[#64748B]">{displayEmail}</td>
+                           {selectedCourse?.requireNoticeAck && (
+                             <td className="py-3 px-3 text-center whitespace-nowrap">
+                               {participant.noticeAcknowledged ? (
+                                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                   รับทราบแล้ว
+                                 </span>
+                               ) : (
+                                 <span className="text-[#94A3B8]">-</span>
+                               )}
+                             </td>
+                           )}
+                           {(selectedCourse?.preQuestions || []).map((pq) => (
+                             <td key={pq.id} className="py-3 px-3 text-[#2E1F47] max-w-[220px]">
+                               <span className="whitespace-normal break-words text-[11px]">
+                                 {participant.preAnswers?.[pq.id] || '-'}
+                               </span>
+                             </td>
+                           ))}
+                           <td className="py-3 px-3 text-center whitespace-nowrap">
+                             <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                               isAttending
+                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                 : 'bg-rose-50 text-rose-700 border-rose-200'
+                             }`}>
+                               {isAttending ? 'เข้าร่วม' : 'ไม่สามารถเข้าร่วม'}
+                             </span>
+                           </td>
+                           <td className="py-3 px-3 text-[#2E1F47] max-w-[220px]">
+                             <span className="whitespace-normal break-words text-[11px] text-rose-800">
+                               {!isAttending && participant.declineReason ? participant.declineReason : '-'}
+                             </span>
+                           </td>
                            <td className="py-3 px-3 text-center">
-                             <button
-                               type="button"
-                               onClick={() => handleToggleCheckInManual(participant)}
-                               className={`px-3 py-1 rounded-full font-bold text-[10px] transition border cursor-pointer ${
-                                 participant.checkedIn
-                                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                   : 'bg-[#F5F7FA] text-slate-600 border-[#E2E8F0] hover:bg-slate-100'
-                               }`}
-                             >
-                               {participant.checkedIn ? '✅ เช็คอินสำเร็จ' : '⏳ ยังไม่ได้เช็คอิน'}
-                             </button>
+                             {!isAttending ? (
+                               <span className="px-3 py-1 rounded-full font-bold text-[10px] bg-slate-100 text-slate-500 border border-slate-200 whitespace-nowrap">
+                                 งดเข้าร่วม
+                               </span>
+                             ) : (
+                               <button
+                                 type="button"
+                                 onClick={() => handleToggleCheckInManual(participant)}
+                                 className={`px-3 py-1 rounded-full font-bold text-[10px] transition border cursor-pointer ${
+                                   participant.checkedIn
+                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                     : 'bg-[#F5F3FF] text-[#4C3575] border-[#DDD6FE] hover:bg-[#EDE9FE]'
+                                 }`}
+                               >
+                                 {participant.checkedIn ? '✅ เช็คอินสำเร็จ' : '⏳ ยังไม่ได้เช็คอิน'}
+                               </button>
+                             )}
                            </td>
                            <td className="py-3 px-5 text-right">
                              <div className="flex gap-2 justify-end items-center">
                                <button
                                  type="button"
                                  onClick={() => handleStartEditRegistration(participant)}
-                                 className="px-3 py-1 bg-white hover:bg-slate-50 text-[#071A4B] border border-[#E2E8F0] hover:border-[#071A4B] rounded-full font-bold text-[10px] transition cursor-pointer"
+                                 className="px-3 py-1 bg-white hover:bg-[#F5F3FF] text-[#2E1F47] border border-[#DDD6FE] hover:border-[#7C3AED] rounded-full font-bold text-[10px] transition cursor-pointer"
                                >
                                  แก้ไข
                                </button>
                                <button
                                  type="button"
                                  onClick={() => selectedCourse && handleDeleteRegistrationManual(participant, selectedCourse)}
-                                 className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition cursor-pointer"
+                                 className="p-1.5 text-[#64748B] hover:text-rose-600 hover:bg-rose-50 rounded-full transition cursor-pointer"
                                  title="ลบรายชื่อ"
                                >
                                  <Trash2 className="h-4 w-4" />
@@ -7232,13 +8743,13 @@ export default function AdminPortal({
            {/* Bulk Delete Confirmation Modal */}
            {showBulkDeleteModal && (
              <div
-               className="fixed inset-0 z-[999] bg-[#071A4B]/75 backdrop-blur-xs flex items-center justify-center p-4"
+               className="fixed inset-0 z-[999] bg-[#2E1F47]/65 backdrop-blur-xs flex items-center justify-center p-4"
                onClick={() => {
                  if (!bulkDeleting) setShowBulkDeleteModal(false);
                }}
              >
                <div
-                 className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl w-full max-w-md p-6 space-y-5 animate-in fade-in duration-200"
+                 className="bg-white rounded-3xl border border-[#E9E4F5] shadow-2xl w-full max-w-md p-6 space-y-5 animate-in fade-in duration-200"
                  onClick={(e) => e.stopPropagation()}
                >
                  <div className="flex items-start gap-4">
@@ -7249,32 +8760,32 @@ export default function AdminPortal({
                      <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-rose-600 block">
                        Confirm Bulk Deletion
                      </span>
-                     <h3 className="text-base font-extrabold text-[#071A4B]">
+                     <h3 className="text-base font-extrabold text-[#2E1F47]">
                        ยืนยันการลบผู้ลงทะเบียนแบบกลุ่ม
                      </h3>
-                     <p className="text-xs text-slate-600 font-medium leading-relaxed tabular-nums">
+                     <p className="text-xs text-[#4C3575] font-medium leading-relaxed tabular-nums">
                        คุณต้องการลบรายชื่อผู้ลงทะเบียนที่เลือกทั้งหมด{' '}
                        <strong className="text-rose-600">{selectedIds.length} รายการ</strong>{' '}
                        ออกจากหลักสูตร{' '}
-                       <strong className="text-[#071A4B]">{selectedCourse?.title}</strong>{' '}
+                       <strong className="text-[#2E1F47]">{selectedCourse?.title}</strong>{' '}
                        อย่างถาวรใช่หรือไม่? การดำเนินการนี้ไม่สามารถย้อนกลับได้
                      </p>
                    </div>
                  </div>
 
                  {bulkDeleteError && (
-                   <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 flex items-start gap-2.5 text-rose-800 text-xs font-semibold">
+                   <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3 flex items-start gap-2.5 text-rose-800 text-xs font-semibold">
                      <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
                      <span>{bulkDeleteError}</span>
                    </div>
                  )}
 
-                 <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-[#E2E8F0]">
+                 <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-[#E9E4F5]">
                    <button
                      type="button"
                      disabled={bulkDeleting}
                      onClick={() => setShowBulkDeleteModal(false)}
-                     className="px-5 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] rounded-full text-xs font-bold transition min-h-[38px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                     className="px-5 py-2 bg-white border border-[#DDD6FE] hover:bg-[#F5F3FF] text-[#2E1F47] rounded-full text-xs font-bold transition min-h-[38px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                    >
                      ยกเลิก (Cancel)
                    </button>
@@ -7347,26 +8858,26 @@ export default function AdminPortal({
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             
             {/* Left form & CSV box */}
-            <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] rounded-2xl p-6 shadow-sm space-y-6">
+            <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] rounded-3xl p-6 shadow-sm space-y-6">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                   <Upload className="h-4.5 w-4.5" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-2">
-                    <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                    <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                     Data Import & Directory
                   </span>
-                  <h3 className="font-extrabold text-[#071A4B] text-base mt-0.5">
-                    นำเข้าข้อมูลบุคลากรผ่าน <span className="text-[#F97316]">CSV</span>
+                  <h3 className="font-extrabold text-[#2E1F47] text-base mt-0.5">
+                    นำเข้าข้อมูลบุคลากรผ่าน <span className="text-[#EA580C]">CSV</span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-1">นำเข้ารายชื่ออาจารย์และสายวิชาการผ่าน CSV อัตโนมัติ ป้องกันการสะสมข้อมูลลงทะเบียนตกหล่น</p>
+                  <p className="text-xs text-[#64748B] mt-1">นำเข้ารายชื่ออาจารย์และสายวิชาการผ่าน CSV อัตโนมัติ ป้องกันการสะสมข้อมูลลงทะเบียนตกหล่น</p>
                 </div>
               </div>
 
               {/* Encoding selection helper */}
-              <div className="bg-[#F5F7FA] border border-[#E2E8F0] rounded-2xl p-3.5 text-xs space-y-2">
-                <span className="font-bold text-[#071A4B] flex items-center gap-1.5">
+              <div className="bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl p-3.5 text-xs space-y-2">
+                <span className="font-bold text-[#2E1F47] flex items-center gap-1.5">
                   <Globe className="h-3.5 w-3.5 text-[#EA580C]" />
                   <span>ระบบถอดรหัสภาษาไฟล์ (Encoding):</span>
                 </span>
@@ -7376,8 +8887,8 @@ export default function AdminPortal({
                     onClick={() => setCsvEncoding('auto')}
                     className={`py-1.5 px-2.5 rounded-full font-bold text-center border transition cursor-pointer ${
                       csvEncoding === 'auto' 
-                        ? 'bg-[#071A4B] text-white border-[#071A4B] shadow-xs' 
-                        : 'bg-white text-[#071A4B] border-[#E2E8F0] hover:border-[#071A4B]'
+                        ? 'bg-[#7C3AED] text-white border-[#7C3AED] shadow-xs' 
+                        : 'bg-white text-[#2E1F47] border-[#DDD6FE] hover:bg-[#F5F3FF]'
                     }`}
                   >
                     ⚡ อัตโนมัติ
@@ -7387,8 +8898,8 @@ export default function AdminPortal({
                     onClick={() => setCsvEncoding('windows-874')}
                     className={`py-1.5 px-2.5 rounded-full font-bold text-center border transition cursor-pointer ${
                       csvEncoding === 'windows-874' 
-                        ? 'bg-[#071A4B] text-white border-[#071A4B] shadow-xs' 
-                        : 'bg-white text-[#071A4B] border-[#E2E8F0] hover:border-[#071A4B]'
+                        ? 'bg-[#7C3AED] text-white border-[#7C3AED] shadow-xs' 
+                        : 'bg-white text-[#2E1F47] border-[#DDD6FE] hover:bg-[#F5F3FF]'
                     }`}
                     title="สำหรับไฟล์ที่ Save เป็น CSV จาก Microsoft Excel ภาษาไทย"
                   >
@@ -7399,15 +8910,15 @@ export default function AdminPortal({
                     onClick={() => setCsvEncoding('utf-8')}
                     className={`py-1.5 px-2.5 rounded-full font-bold text-center border transition cursor-pointer ${
                       csvEncoding === 'utf-8' 
-                        ? 'bg-[#071A4B] text-white border-[#071A4B] shadow-xs' 
-                        : 'bg-white text-[#071A4B] border-[#E2E8F0] hover:border-[#071A4B]'
+                        ? 'bg-[#7C3AED] text-white border-[#7C3AED] shadow-xs' 
+                        : 'bg-white text-[#2E1F47] border-[#DDD6FE] hover:bg-[#F5F3FF]'
                     }`}
                     title="สำหรับไฟล์ CSV ที่เป็น UTF-8 สากล"
                   >
                     🌐 UTF-8
                   </button>
                 </div>
-                <p className="text-[10px] text-slate-400">
+                <p className="text-[10px] text-[#64748B]">
                   * หากไฟล์ที่เซฟมาจาก Excel มีปัญหาภาษาเพี้ยน/ต่างดาว ระบบจะตรวจจับและแก้รหัสเป็น Windows-874 ให้อัตโนมัติค่ะ
                 </p>
               </div>
@@ -7423,15 +8934,15 @@ export default function AdminPortal({
                   if (file) processCsvFile(file);
                 }}
                 className={`border-2 border-dashed rounded-2xl p-5 text-center flex flex-col items-center justify-center cursor-pointer transition ${
-                  isDragging ? 'border-[#EA580C] bg-orange-50/50' : 'border-[#E2E8F0] bg-[#F5F7FA] hover:border-[#071A4B]'
+                  isDragging ? 'border-[#EA580C] bg-[#FFF4EC]' : 'border-[#DDD6FE] bg-[#F5F3FF]/60 hover:border-[#7C3AED]'
                 }`}
                 id="drag-csv-box"
               >
-                <div className="w-10 h-10 rounded-full bg-[#071A4B]/10 text-[#071A4B] flex items-center justify-center mb-2">
+                <div className="w-10 h-10 rounded-full bg-[#EDE9FE] text-[#5B21B6] flex items-center justify-center mb-2">
                   <Landmark className="h-5 w-5" />
                 </div>
-                <p className="text-xs font-bold text-[#071A4B]">ลากและวางไฟล์ CSV ของท่านที่นี่</p>
-                <p className="text-[10px] text-slate-400 mt-1">รองรับทั้งไฟล์ Excel ภาษาไทย (Windows-874/TIS-620) และ UTF-8</p>
+                <p className="text-xs font-bold text-[#2E1F47]">ลากและวางไฟล์ CSV ของท่านที่นี่</p>
+                <p className="text-[10px] text-[#64748B] mt-1">รองรับทั้งไฟล์ Excel ภาษาไทย (Windows-874/TIS-620) และ UTF-8</p>
                 
                 <input
                   type="file"
@@ -7443,33 +8954,33 @@ export default function AdminPortal({
                 <button
                   type="button"
                   onClick={() => document.getElementById('csv-hidden-input')?.click()}
-                  className="mt-3 px-4 py-1.5 bg-white border border-[#E2E8F0] hover:border-[#071A4B] hover:bg-slate-50 rounded-full text-[11px] text-[#071A4B] font-bold relative cursor-pointer transition"
+                  className="mt-3 px-4 py-1.5 bg-white border border-[#DDD6FE] hover:bg-[#EDE9FE] rounded-full text-[11px] text-[#5B21B6] font-bold relative cursor-pointer transition"
                 >
                   เลือกไฟล์จากเครื่องคอมพิวเตอร์
                 </button>
               </div>
 
               {/* CSV Import layout guide */}
-              <div className="text-[10px] text-slate-500 bg-[#F5F7FA] border border-[#E2E8F0] p-3.5 rounded-xl space-y-1">
-                <strong className="text-[#071A4B]">📝 โครงสร้างหัวตารางไฟล์ Excel/CSV ที่ตรงตามระบบ (8 คอลัมน์):</strong>
-                <code className="block bg-white border border-[#E2E8F0] p-2 rounded-lg text-[#071A4B] font-mono text-[9px] overflow-x-auto whitespace-pre">
+              <div className="text-[10px] text-[#4C3575] bg-[#FAF8F5] border border-[#E9E4F5] p-3.5 rounded-xl space-y-1">
+                <strong className="text-[#2E1F47]">📝 โครงสร้างหัวตารางไฟล์ Excel/CSV ที่ตรงตามระบบ (8 คอลัมน์):</strong>
+                <code className="block bg-white border border-[#E9E4F5] p-2 rounded-lg text-[#2E1F47] font-mono text-[9px] overflow-x-auto whitespace-pre">
                   รหัสบุคคล, ชื่อ-นามสกุล, ตำแหน่ง, หลักสูตร, ภาควิชา, หน่วยงาน, อีเมล, โทรศัพท์<br />
                   10502041, สมจิตร์ ใจบุญ, อาจารย์, เทคโนโลยีสารสนเทศ, เทคโนโลยีสารสนเทศ, คณะเทคโนโลยีสารสนเทศและนวัตกรรม, somjit.j@bu.ac.th, 02-350-3500
                 </code>
               </div>
 
               {importReport && (
-                <div className="p-3.5 rounded-xl text-xs font-bold bg-white border border-[#E2E8F0] shadow-xs" id="import-report">
+                <div className="p-3.5 rounded-xl text-xs font-bold bg-white border border-[#E9E4F5] shadow-xs" id="import-report">
                   {importReport}
                 </div>
               )}
 
-              <hr className="border-[#E2E8F0]" />
+              <hr className="border-[#E9E4F5]" />
 
               {/* Individual additions action */}
               <div>
-                <h3 className="font-extrabold text-[#071A4B] text-sm flex items-center gap-2">
-                  <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <h3 className="font-extrabold text-[#2E1F47] text-sm flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                     <Plus className="h-3.5 w-3.5" />
                   </span>
                   <span>เพิ่มบุคลากรรายบุคคล (Individual CRUD)</span>
@@ -7481,7 +8992,7 @@ export default function AdminPortal({
                     setEditingPersonnelId(null);
                     setShowPersonnelForm(!showPersonnelForm);
                   }}
-                  className="w-full mt-3 h-10 border border-[#E2E8F0] bg-white hover:border-[#071A4B] hover:bg-slate-50 text-[#071A4B] font-bold rounded-full text-xs transition duration-150 flex items-center justify-center gap-1 relative cursor-pointer"
+                  className="w-full mt-3 h-10 border border-[#DDD6FE] bg-white hover:border-[#7C3AED] hover:bg-[#F5F3FF] text-[#2E1F47] font-bold rounded-full text-xs transition duration-150 flex items-center justify-center gap-1 relative cursor-pointer"
                   id="btn-personnel-crud-toggle"
                 >
                   {showPersonnelForm ? 'ปิดหน้าต่างกรอก' : 'เขียนลงทะเบียนเป็นรายคน'}
@@ -7490,9 +9001,9 @@ export default function AdminPortal({
 
               {/* Individual additions Form */}
               {showPersonnelForm && (
-                <form onSubmit={handleSavePersonnel} className="space-y-3 bg-[#F5F7FA] p-4 border border-[#E2E8F0] rounded-2xl" id="form-save-personnel">
+                <form onSubmit={handleSavePersonnel} className="space-y-3 bg-[#FAF8F5] p-4 border border-[#E9E4F5] rounded-2xl" id="form-save-personnel">
                   <div className="space-y-1">
-                    <label className="text-[10px] uppercase font-bold text-slate-500">รหัสบุคคล / รหัสบุคลากร * {editingPersonnelId && '(ไม่สามารถแก้ไขได้)'}</label>
+                    <label className="text-[10px] uppercase font-bold text-[#64748B]">รหัสบุคคล / รหัสบุคลากร * {editingPersonnelId && '(ไม่สามารถแก้ไขได้)'}</label>
                     <input
                       type="text"
                       required
@@ -7500,22 +9011,22 @@ export default function AdminPortal({
                       placeholder="เช่น 10502011"
                       value={personnelForm.id || ''}
                       onChange={(e) => setPersonnelForm({...personnelForm, id: e.target.value})}
-                      className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C] disabled:bg-slate-100 disabled:text-slate-400"
+                      className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] disabled:bg-[#F5F3FF] disabled:text-[#64748B]"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] uppercase font-bold text-slate-500">ชื่อ - นามสกุลจริง *</label>
+                    <label className="text-[10px] uppercase font-bold text-[#64748B]">ชื่อ - นามสกุลจริง *</label>
                     <input
                       type="text"
                       required
                       placeholder="สมชาย แก้วเจริญ"
                       value={personnelForm.name || ''}
                       onChange={(e) => setPersonnelForm({...personnelForm, name: e.target.value})}
-                      className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                      className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] uppercase font-bold text-slate-500">ตำแหน่ง *</label>
+                    <label className="text-[10px] uppercase font-bold text-[#64748B]">ตำแหน่ง *</label>
                     <input
                       type="text"
                       required
@@ -7523,7 +9034,7 @@ export default function AdminPortal({
                       value={personnelForm.position || ''}
                       onChange={(e) => setPersonnelForm({...personnelForm, position: e.target.value})}
                       list="preset-positions"
-                      className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                      className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     />
                     <datalist id="preset-positions">
                       <option value="คณบดี" />
@@ -7539,63 +9050,63 @@ export default function AdminPortal({
                     </datalist>
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] uppercase font-bold text-slate-500">หลักสูตร</label>
+                    <label className="text-[10px] uppercase font-bold text-[#64748B]">หลักสูตร</label>
                     <input
                       type="text"
                       placeholder="เช่น เทคโนโลยีสารสนเทศ หรือ ใส่เครื่องหมาย - หากไม่มี"
                       value={personnelForm.curriculum || ''}
                       onChange={(e) => setPersonnelForm({...personnelForm, curriculum: e.target.value})}
-                      className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                      className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] uppercase font-bold text-slate-500">ภาควิชา</label>
+                    <label className="text-[10px] uppercase font-bold text-[#64748B]">ภาควิชา</label>
                     <input
                       type="text"
                       placeholder="เช่น เทคโนโลยีสารสนเทศ หรือ ใส่เครื่องหมาย - หากไม่มี"
                       value={personnelForm.academicDepartment || ''}
                       onChange={(e) => setPersonnelForm({...personnelForm, academicDepartment: e.target.value})}
-                      className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                      className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] uppercase font-bold text-slate-500">หน่วยงาน / สังกัดคณะ *</label>
+                    <label className="text-[10px] uppercase font-bold text-[#64748B]">หน่วยงาน / สังกัดคณะ *</label>
                     <input
                       type="text"
                       required
                       placeholder="เช่น คณะเทคโนโลยีสารสนเทศและนวัตกรรม"
                       value={personnelForm.department || ''}
                       onChange={(e) => setPersonnelForm({...personnelForm, department: e.target.value})}
-                      className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                      className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] uppercase font-bold text-slate-500">อีเมล (@bu.ac.th เท่านั้น) *</label>
+                    <label className="text-[10px] uppercase font-bold text-[#64748B]">อีเมล (@bu.ac.th เท่านั้น) *</label>
                     <input
                       type="email"
                       required
                       placeholder="somchai.k@bu.ac.th"
                       value={personnelForm.email || ''}
                       onChange={(e) => setPersonnelForm({...personnelForm, email: e.target.value})}
-                      className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                      className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] uppercase font-bold text-slate-500">โทรศัพท์</label>
+                    <label className="text-[10px] uppercase font-bold text-[#64748B]">โทรศัพท์</label>
                     <input
                       type="text"
                       placeholder="02-350-3500 หรือ หมายเลขภายใน"
                       value={personnelForm.phone || ''}
                       onChange={(e) => setPersonnelForm({...personnelForm, phone: e.target.value})}
-                      className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                      className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
                   <button
                     type="submit"
-                    className="w-full h-10 bg-[#F97316] hover:bg-[#EA580C] text-white font-bold rounded-full text-xs shadow-sm transition inline-flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full h-10 bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold rounded-full text-xs shadow-sm transition inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <span>{editingPersonnelId ? 'บันทึกการแก้ไขข้อมูลบุคลากร' : 'ยืนยันการเพิ่มบุคลากรรายบุคคล'}</span>
-                    <span className="w-6 h-6 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                    <span className="w-6 h-6 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                       <ArrowRight className="w-3.5 h-3.5" />
                     </span>
                   </button>
@@ -7605,16 +9116,16 @@ export default function AdminPortal({
 
           </div>
             {/* Right List Panel with search pagination */}
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm col-span-2 overflow-hidden flex flex-col justify-between" id="personnel-database-list font-sans">
+            <div className="bg-white border border-[#E9E4F5] rounded-3xl p-6 shadow-sm col-span-2 overflow-hidden flex flex-col justify-between font-sans" id="personnel-database-list">
               <div className="space-y-4">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                   <div>
                     <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">Personnel Registry</span>
-                    <h3 className="font-extrabold text-[#071A4B] text-base">ฐานแฟ้มบัญชีรายชื่อบุคลากรตรวจสอบสะสม</h3>
-                    <p className="text-xs text-slate-500 mt-0.5">จัดการ ตรวจสอบ และส่งออกรายชื่อทั้งหมดเพื่อใช้ในงานสถิติและงานบริหารหลักสูตร</p>
+                    <h3 className="font-extrabold text-[#2E1F47] text-base">ฐานแฟ้มบัญชีรายชื่อบุคลากรตรวจสอบสะสม</h3>
+                    <p className="text-xs text-[#64748B] mt-0.5">จัดการ ตรวจสอบ และส่งออกรายชื่อทั้งหมดเพื่อใช้ในงานสถิติและงานบริหารหลักสูตร</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs bg-[#F5F7FA] border border-[#E2E8F0] text-[#071A4B] px-3 py-1.5 rounded-full font-bold tabular-nums">บุคลากรทั้งหมด {personnel.length} คน</span>
+                    <span className="text-xs bg-[#EDE9FE] border border-[#DDD6FE] text-[#5B21B6] px-3 py-1.5 rounded-full font-bold tabular-nums">บุคลากรทั้งหมด {personnel.length} คน</span>
                     {corruptedPersonnelCount > 0 && (
                       <button
                         type="button"
@@ -7630,30 +9141,30 @@ export default function AdminPortal({
                     <button
                       type="button"
                       onClick={handleCleanSystemDuplicates}
-                      className="px-3.5 py-1.5 bg-white hover:bg-slate-50 text-[#071A4B] font-bold text-xs rounded-full transition duration-150 flex items-center gap-1.5 cursor-pointer border border-[#E2E8F0] hover:border-[#071A4B]"
+                      className="px-3.5 py-1.5 bg-white hover:bg-[#F5F3FF] text-[#2E1F47] font-bold text-xs rounded-full transition duration-150 flex items-center gap-1.5 cursor-pointer border border-[#DDD6FE]"
                       id="btn-clean-duplicates"
                       title="ตรวจจับและคัดกรองลบข้อมูลซ้ำในฐานข้อมูล"
                     >
-                      <RefreshCw className="h-3.5 w-3.5 text-slate-500" />
+                      <RefreshCw className="h-3.5 w-3.5 text-[#64748B]" />
                       <span>คัดกรองข้อมูลซ้ำ</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleClearAllPersonnel}
-                      className="px-3 py-1.5 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 font-semibold text-xs rounded-full transition duration-150 flex items-center gap-1 cursor-pointer border border-[#E2E8F0] hover:border-rose-200"
+                      className="px-3 py-1.5 bg-white hover:bg-rose-50 text-[#4C3575] hover:text-rose-600 font-semibold text-xs rounded-full transition duration-150 flex items-center gap-1 cursor-pointer border border-[#DDD6FE] hover:border-rose-200"
                       id="btn-clear-all"
                       title="ล้างฐานข้อมูลบุคลากรทั้งหมดเพื่อนำเข้าใหม่"
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-slate-400" />
+                      <Trash2 className="h-3.5 w-3.5 text-[#64748B]" />
                       <span>ล้างทั้งหมด</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleDownloadPersonnelDatabase}
-                      className="px-4 py-1.5 bg-[#071A4B] hover:bg-[#0D2566] text-white font-bold text-xs rounded-full shadow-xs transition duration-150 flex items-center gap-1.5 cursor-pointer"
+                      className="px-4 py-1.5 bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold text-xs rounded-full shadow-xs transition duration-150 flex items-center gap-1.5 cursor-pointer"
                       id="btn-export-personnel-csv"
                     >
-                      <Download className="h-3.5 w-3.5 text-[#EA580C]" />
+                      <Download className="h-3.5 w-3.5 text-[#FED7AA]" />
                       <span>ส่งออก CSV</span>
                     </button>
                   </div>
@@ -7661,12 +9172,12 @@ export default function AdminPortal({
 
                 {/* Corrupted Data Alert Banner */}
                 {corruptedPersonnelCount > 0 && (
-                  <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div className="p-3.5 rounded-2xl bg-[#FFF4EC] border border-[#FED7AA] text-[#9A3412] text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                     <div className="flex items-start gap-2.5">
-                      <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+                      <AlertTriangle className="h-5 w-5 text-[#EA580C] shrink-0 mt-0.5" />
                       <div>
                         <div className="font-bold tabular-nums">⚠️ ตรวจพบข้อมูลบุคลากรที่มีอักขระเพี้ยน / ตัวอักษรต่างดาว ({corruptedPersonnelCount} รายการ)</div>
-                        <div className="text-amber-700 text-[11px] mt-0.5">
+                        <div className="text-[#7C2D12] text-[11px] mt-0.5">
                           เกิดจากไฟล์ CSV เดิมถูกบันทึกด้วยรหัสภาษา Windows-874 ของ Excel ท่านสามารถกด <strong>"ลบข้อมูลที่เพี้ยน"</strong> หรือลากไฟล์ CSV เดิมมานำเข้าใหม่ได้ทันที ระบบจะถอดรหัสภาษาไทยถูกต้อง 100% และอัปเดตตำแหน่งล่าสุดให้ครบถ้วนค่ะ
                         </div>
                       </div>
@@ -7686,26 +9197,26 @@ export default function AdminPortal({
 
                 {/* Filter Personnel input search */}
                 <div className="relative">
-                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]" />
                   <input
                     type="text"
                     placeholder="ดักจับค้นหาตามชื่อสกุล, รหัสสาขาวิชา, สังกัดหน่วยงาน, หรือตำแหน่งอีเมล..."
                     value={searchQuery}
                     onChange={(e) => { setSearchQuery(e.target.value); setPersonnelPage(1); }}
-                    className="w-full bg-[#F5F7FA] border border-[#E2E8F0] text-[#071A4B] py-2.5 pl-10 pr-4 rounded-xl text-xs focus:outline-none focus:border-[#EA580C]"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] text-[#2E1F47] py-2.5 pl-10 pr-4 rounded-xl text-xs focus:outline-none focus:border-[#7C3AED]"
                     id="input-personnel-search"
                   />
                 </div>
 
                 {paginatedPersonnel.length === 0 ? (
-                  <div className="text-center py-16 text-slate-400 text-xs">ไม่พบบุคลากรหรืออาจารย์ตามเงื่อนไขค้นหาของท่าน</div>
+                  <div className="text-center py-16 text-[#64748B] text-xs">ไม่พบบุคลากรหรืออาจารย์ตามเงื่อนไขค้นหาของท่าน</div>
                 ) : (
-                  <div className="overflow-x-auto overflow-y-auto max-h-[550px] border border-[#E2E8F0] rounded-2xl scrollbar-thin scrollbar-thumb-slate-200">
-                    <table className="w-full border-collapse text-left text-xs text-slate-600">
-                      <thead className="sticky top-0 bg-[#F5F7FA] z-10 border-b border-[#E2E8F0]">
-                        <tr className="text-[#071A4B] font-bold uppercase tracking-wider text-[10px]">
+                  <div className="overflow-x-auto overflow-y-auto max-h-[550px] border border-[#E9E4F5] rounded-2xl scrollbar-thin scrollbar-thumb-[#DDD6FE]">
+                    <table className="w-full border-collapse text-left text-xs text-[#4C3575]">
+                      <thead className="sticky top-0 bg-[#F5F3FF] z-10 border-b border-[#E9E4F5]">
+                        <tr className="text-[#2E1F47] font-bold uppercase tracking-wider text-[10px]">
                           <th 
-                            className="py-3 px-3 bg-[#F5F7FA] cursor-pointer select-none text-[#EA580C] font-bold hover:bg-orange-50/60 transition duration-150 group"
+                            className="py-3 px-3 bg-[#F5F3FF] cursor-pointer select-none text-[#EA580C] font-bold hover:bg-[#FFF4EC] transition duration-150 group"
                             onClick={() => setPersonnelSortOrder(prev => prev === 'asc' ? 'desc' : 'asc')}
                             title="คลิกเพื่อสลับการเรียงลำดับรหัสบุคคล (น้อยไปมาก / มากไปน้อย)"
                           >
@@ -7718,40 +9229,40 @@ export default function AdminPortal({
                               )}
                             </div>
                           </th>
-                          <th className="py-3 px-3 bg-[#F5F7FA]">ชื่อ-นามสกุล</th>
-                          <th className="py-3 px-3 bg-[#F5F7FA]">ตำแหน่ง</th>
-                          <th className="py-3 px-3 bg-[#F5F7FA] font-semibold">หลักสูตร</th>
-                          <th className="py-3 px-3 bg-[#F5F7FA]">ภาควิชา</th>
-                          <th className="py-3 px-3 bg-[#F5F7FA]">หน่วยงาน</th>
-                          <th className="py-3 px-3 bg-[#F5F7FA]">อีเมล</th>
-                          <th className="py-3 px-3 bg-[#F5F7FA]">โทรศัพท์</th>
-                          <th className="py-3 px-3 text-right bg-[#F5F7FA]">ควบคุม</th>
+                          <th className="py-3 px-3 bg-[#F5F3FF]">ชื่อ-นามสกุล</th>
+                          <th className="py-3 px-3 bg-[#F5F3FF]">ตำแหน่ง</th>
+                          <th className="py-3 px-3 bg-[#F5F3FF] font-semibold">หลักสูตร</th>
+                          <th className="py-3 px-3 bg-[#F5F3FF]">ภาควิชา</th>
+                          <th className="py-3 px-3 bg-[#F5F3FF]">หน่วยงาน</th>
+                          <th className="py-3 px-3 bg-[#F5F3FF]">อีเมล</th>
+                          <th className="py-3 px-3 bg-[#F5F3FF]">โทรศัพท์</th>
+                          <th className="py-3 px-3 text-right bg-[#F5F3FF]">ควบคุม</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#E2E8F0]/60">
+                      <tbody className="divide-y divide-[#E9E4F5]">
                         {paginatedPersonnel.map(person => (
-                          <tr key={person.id} className="hover:bg-[#F5F7FA] duration-100 font-medium">
-                            <td className="py-3 px-3 font-mono font-bold text-[#071A4B] tabular-nums">{person.id}</td>
-                            <td className="py-3 px-3 font-semibold text-[#071A4B]">{person.name}</td>
-                            <td className="py-3 px-3 text-slate-600">{person.position || '-'}</td>
-                            <td className="py-3 px-3 font-medium text-[#EA580C]">
-                              <span className="bg-orange-50 border border-orange-200/70 rounded-lg px-2.5 py-1 inline-block max-w-[200px] whitespace-normal break-words leading-normal text-[11px]" title={getDisplayCurriculum(person.curriculum, person.department)}>
+                          <tr key={person.id} className="hover:bg-[#FAF8F5] duration-100 font-medium">
+                            <td className="py-3 px-3 font-mono font-bold text-[#2E1F47] tabular-nums">{person.id}</td>
+                            <td className="py-3 px-3 font-semibold text-[#2E1F47]">{person.name}</td>
+                            <td className="py-3 px-3 text-[#4C3575]">{person.position || '-'}</td>
+                            <td className="py-3 px-3 font-medium text-[#9A3412]">
+                              <span className="bg-[#FFF4EC] border border-[#FED7AA] rounded-lg px-2.5 py-1 inline-block max-w-[200px] whitespace-normal break-words leading-normal text-[11px]" title={getDisplayCurriculum(person.curriculum, person.department)}>
                                 {getDisplayCurriculum(person.curriculum, person.department)}
                               </span>
                             </td>
-                            <td className="py-3 px-3 text-slate-600">
-                              <span className="bg-[#F5F7FA] border border-[#E2E8F0] rounded-lg px-2 py-0.5 inline-block text-[11px] max-w-[180px] whitespace-normal break-words">
+                            <td className="py-3 px-3 text-[#4C3575]">
+                              <span className="bg-[#FAF8F5] border border-[#E9E4F5] rounded-lg px-2 py-0.5 inline-block text-[11px] max-w-[180px] whitespace-normal break-words">
                                 {person.academicDepartment && person.academicDepartment !== '-' ? person.academicDepartment : '-'}
                               </span>
                             </td>
-                            <td className="py-3 px-3 text-slate-600">{person.department}</td>
-                            <td className="py-3 px-3 text-slate-500 font-mono">{person.email}</td>
-                            <td className="py-3 px-3 text-slate-500 tabular-nums">{person.phone || '-'}</td>
+                            <td className="py-3 px-3 text-[#4C3575]">{person.department}</td>
+                            <td className="py-3 px-3 text-[#64748B] font-mono">{person.email}</td>
+                            <td className="py-3 px-3 text-[#64748B] tabular-nums">{person.phone || '-'}</td>
                             <td className="py-3 px-3 text-right">
                               <div className="flex justify-end items-center gap-1">
                                 <button
                                   onClick={() => handleEditPersonnel(person)}
-                                  className="p-1.5 hover:bg-orange-50 text-[#EA580C] hover:text-[#EA580C] rounded-full transition cursor-pointer"
+                                  className="p-1.5 hover:bg-[#FFF4EC] text-[#EA580C] hover:text-[#C2410C] rounded-full transition cursor-pointer"
                                   id={`btn-edit-personnel-${person.id}`}
                                   title="แก้ไขข้อมูล"
                                 >
@@ -7777,20 +9288,20 @@ export default function AdminPortal({
 
               {/* Pagination indicators footer */}
               {totalPersonnelPages > 1 && (
-                <div className="flex justify-between items-center border-t border-[#E2E8F0] pt-4 mt-6 text-xs text-slate-500 tabular-nums">
+                <div className="flex justify-between items-center border-t border-[#E9E4F5] pt-4 mt-6 text-xs text-[#64748B] tabular-nums">
                   <span>แสดงผลลัพธ์หน้า {personnelPage} จาก {totalPersonnelPages} หน้า</span>
                   <div className="flex gap-2">
                     <button
                       onClick={() => setPersonnelPage(p => Math.max(1, p - 1))}
                       disabled={personnelPage === 1}
-                      className="px-4 py-1.5 bg-white text-[#071A4B] border border-[#E2E8F0] hover:border-[#071A4B] rounded-full disabled:opacity-40 font-bold transition duration-150 relative min-h-[38px] cursor-pointer"
+                      className="px-4 py-1.5 bg-white text-[#2E1F47] border border-[#DDD6FE] hover:bg-[#F5F3FF] rounded-full disabled:opacity-40 font-bold transition duration-150 relative min-h-[38px] cursor-pointer"
                     >
                       หน้าก่อน
                     </button>
                     <button
                       onClick={() => setPersonnelPage(p => Math.min(totalPersonnelPages, p + 1))}
                       disabled={personnelPage === totalPersonnelPages}
-                      className="px-4 py-1.5 bg-white text-[#071A4B] border border-[#E2E8F0] hover:border-[#071A4B] rounded-full disabled:opacity-40 font-bold transition duration-150 relative min-h-[38px] cursor-pointer"
+                      className="px-4 py-1.5 bg-white text-[#2E1F47] border border-[#DDD6FE] hover:bg-[#F5F3FF] rounded-full disabled:opacity-40 font-bold transition duration-150 relative min-h-[38px] cursor-pointer"
                     >
                       หน้าถัดไป
                     </button>
@@ -7806,113 +9317,113 @@ export default function AdminPortal({
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             
             {/* Admin Add view left */}
-            <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] rounded-2xl p-6 shadow-sm space-y-4">
+            <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] rounded-3xl p-6 shadow-sm space-y-4">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                   <Shield className="h-4.5 w-4.5" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-2">
-                    <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                    <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                     Role Access Control
                   </span>
-                  <h3 className="font-extrabold text-[#071A4B] text-base mt-0.5">
-                    แต่งตั้ง<span className="text-[#F97316]">แอดมินเจ้าหน้าที่</span>
+                  <h3 className="font-extrabold text-[#2E1F47] text-base mt-0.5">
+                    แต่งตั้ง<span className="text-[#EA580C]">แอดมินเจ้าหน้าที่</span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-1">กำหนดระดับสิทธิ์ให้บุคคลภายใน เพื่อให้สามารถเข้าจัดการข้อมูลกิจกรรม รายชื่อผู้ประเมินผลสัมมนา นำเข้า และ Export CSV ได้</p>
+                  <p className="text-xs text-[#64748B] mt-1">กำหนดระดับสิทธิ์ให้บุคคลภายใน เพื่อให้สามารถเข้าจัดการข้อมูลกิจกรรม รายชื่อผู้ประเมินผลสัมมนา นำเข้า และ Export CSV ได้</p>
                 </div>
               </div>
 
               <form onSubmit={handleAddAdmin} className="space-y-3" id="form-save-admin">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">อีเมลสิทธิแอดมิน (@bu.ac.th เท่านั้น) *</label>
+                  <label className="text-[10px] font-bold text-[#64748B] block">อีเมลสิทธิแอดมิน (@bu.ac.th เท่านั้น) *</label>
                   <input
                     type="email"
                     required
                     placeholder="เช่น deans.office@bu.ac.th"
                     value={adminForm.email || ''}
                     onChange={(e) => setAdminForm({...adminForm, email: e.target.value})}
-                    className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     id="admin-form-email"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">ชื่อ-นามสกุลจริง *</label>
+                  <label className="text-[10px] font-bold text-[#64748B] block">ชื่อ-นามสกุลจริง *</label>
                   <input
                     type="text"
                     required
                     placeholder="ปณิสรา ลิ้มเลิศวิบูลย์ (กุมารินทร์)"
                     value={adminForm.name || ''}
                     onChange={(e) => setAdminForm({...adminForm, name: e.target.value})}
-                    className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     id="admin-form-name"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">รหัสบุคลากร</label>
+                  <label className="text-[10px] font-bold text-[#64748B] block">รหัสบุคลากร</label>
                   <input
                     type="text"
                     placeholder="เช่น 10502011"
                     value={adminForm.staffId || ''}
                     onChange={(e) => setAdminForm({...adminForm, staffId: e.target.value})}
-                    className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     id="admin-form-staffid"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">ตำแหน่ง</label>
+                  <label className="text-[10px] font-bold text-[#64748B] block">ตำแหน่ง</label>
                   <input
                     type="text"
                     placeholder="เช่น รองอธิการบดีฝ่ายวิชาการ"
                     value={adminForm.position || ''}
                     onChange={(e) => setAdminForm({...adminForm, position: e.target.value})}
-                    className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     id="admin-form-position"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">หน่วยงาน / สังกัด</label>
+                  <label className="text-[10px] font-bold text-[#64748B] block">หน่วยงาน / สังกัด</label>
                   <input
                     type="text"
                     placeholder="เช่น สำนักบริหารวิชาการ"
                     value={adminForm.department || ''}
                     onChange={(e) => setAdminForm({...adminForm, department: e.target.value})}
-                    className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     id="admin-form-department"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">เบอร์โทรศัพท์</label>
+                  <label className="text-[10px] font-bold text-[#64748B] block">เบอร์โทรศัพท์</label>
                   <input
                     type="text"
                     placeholder="เช่น 02-407-3888 ต่อ 2411"
                     value={adminForm.phone || ''}
                     onChange={(e) => setAdminForm({...adminForm, phone: e.target.value})}
-                    className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     id="admin-form-phone"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">สิทธิ์การใช้งาน (Role)</label>
-                  <div className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-bold text-[#071A4B]">
+                  <label className="text-[10px] font-bold text-[#64748B] block">สิทธิ์การใช้งาน (Role)</label>
+                  <div className="w-full bg-[#F5F3FF] border border-[#DDD6FE] p-2.5 rounded-xl text-xs font-bold text-[#5B21B6]">
                     Admin (ผู้ดูแลระบบ)
                   </div>
                 </div>
                 <button
                   type="submit"
-                  className="w-full bg-[#F97316] hover:bg-[#EA580C] text-white font-bold h-11 rounded-full text-xs shadow-sm transition inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold h-11 rounded-full text-xs shadow-sm transition inline-flex items-center justify-center gap-2 cursor-pointer"
                   id="btn-admin-submit"
                 >
                   <span>อนุมัติสิทธิ์เข้าถึงระบบแอดมิน</span>
-                  <span className="w-6 h-6 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                  <span className="w-6 h-6 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                     <ArrowRight className="w-3.5 h-3.5" />
                   </span>
                 </button>
               </form>
 
-              <div className="border-t border-[#E2E8F0] pt-4 mt-2 space-y-3">
+              <div className="border-t border-[#E9E4F5] pt-4 mt-2 space-y-3">
                 <div className="flex justify-between items-center">
-                  <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest flex items-center gap-1">
+                  <span className="text-[10px] font-extrabold text-[#64748B] uppercase tracking-widest flex items-center gap-1">
                     <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
                     <span>หรือ นำเข้าแอดมินผ่าน CSV</span>
                   </span>
@@ -7926,13 +9437,13 @@ export default function AdminPortal({
                       ];
                       downloadCSV('admin_import_template.csv', headers, demoRows);
                     }}
-                    className="text-[10px] text-[#EA580C] hover:text-[#EA580C] font-bold flex items-center gap-1 cursor-pointer"
+                    className="text-[10px] text-[#EA580C] hover:text-[#C2410C] font-bold flex items-center gap-1 cursor-pointer"
                   >
                     📥 ดาวน์โหลดเทมเพลต CSV
                   </button>
                 </div>
 
-                <div className="border border-dashed border-[#E2E8F0] rounded-2xl p-4 bg-[#F5F7FA] hover:bg-slate-50 text-center cursor-pointer hover:border-[#071A4B] transition duration-150 relative">
+                <div className="border border-dashed border-[#DDD6FE] rounded-2xl p-4 bg-[#F5F3FF]/60 hover:bg-[#F5F3FF] text-center cursor-pointer hover:border-[#7C3AED] transition duration-150 relative">
                   <input
                     type="file"
                     accept=".csv"
@@ -7943,35 +9454,35 @@ export default function AdminPortal({
                     className="absolute inset-0 opacity-0 cursor-pointer h-full w-full"
                   />
                   <div className="space-y-1">
-                    <div className="text-slate-400 flex justify-center">
+                    <div className="text-[#7C3AED] flex justify-center">
                       <Upload className="h-6 w-6 stroke-[1.5]" />
                     </div>
-                    <p className="text-[11px] font-bold text-[#071A4B]">คลิก หรือลากไฟล์ CSV เพื่อนำเข้าที่นี่</p>
-                    <p className="text-[9px] text-slate-400">คอลัมน์ข้อมูล: อีเมล, ชื่อ-นามสกุล, รหัสบุคลากร, ตำแหน่ง, หน่วยงาน, โทรศัพท์</p>
+                    <p className="text-[11px] font-bold text-[#2E1F47]">คลิก หรือลากไฟล์ CSV เพื่อนำเข้าที่นี่</p>
+                    <p className="text-[9px] text-[#64748B]">คอลัมน์ข้อมูล: อีเมล, ชื่อ-นามสกุล, รหัสบุคลากร, ตำแหน่ง, หน่วยงาน, โทรศัพท์</p>
                   </div>
                 </div>
               </div>
             </div>
 
             {/* Right Admin List */}
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm col-span-2 space-y-4" id="admins-list-container">
+            <div className="bg-white border border-[#E9E4F5] rounded-3xl p-6 shadow-sm col-span-2 space-y-4" id="admins-list-container">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">Authorized Personnel</span>
-                  <h3 className="font-extrabold text-[#071A4B] text-base" id="admins-list-title">
+                  <h3 className="font-extrabold text-[#2E1F47] text-base" id="admins-list-title">
                     ประธานคณะกรรมการและเจ้าหน้าที่ผู้บริหาร (Authorized Admins)
                   </h3>
-                  <p className="text-slate-500 text-xs mt-0.5">รายชื่อและสิทธิ์การเข้าดูแลระบบของเจ้าหน้าที่แต่ละฝ่าย</p>
+                  <p className="text-[#64748B] text-xs mt-0.5">รายชื่อและสิทธิ์การเข้าดูแลระบบของเจ้าหน้าที่แต่ละฝ่าย</p>
                 </div>
-                <span className="text-xs bg-[#F5F7FA] border border-[#E2E8F0] text-[#071A4B] px-3 py-1 rounded-full font-bold whitespace-nowrap tabular-nums">
+                <span className="text-xs bg-[#EDE9FE] border border-[#DDD6FE] text-[#5B21B6] px-3 py-1 rounded-full font-bold whitespace-nowrap tabular-nums">
                   ทั้งหมด {adminsList.length} บัญชี
                 </span>
               </div>
               
-              <div className="overflow-x-auto border border-[#E2E8F0] rounded-2xl" id="admin-table-wrapper">
-                <table className="w-full border-collapse text-left text-xs text-slate-600" id="admin-table-element">
+              <div className="overflow-x-auto border border-[#E9E4F5] rounded-2xl" id="admin-table-wrapper">
+                <table className="w-full border-collapse text-left text-xs text-[#4C3575]" id="admin-table-element">
                   <thead>
-                    <tr className="bg-[#F5F7FA] border-b border-[#E2E8F0] text-[#071A4B] font-bold uppercase tracking-wider text-[10px]">
+                    <tr className="bg-[#F5F3FF] border-b border-[#E9E4F5] text-[#2E1F47] font-bold uppercase tracking-wider text-[10px]">
                       <th className="py-3 px-3">รหัสบุคลากร</th>
                       <th className="py-3 px-3">ชื่อ-นามสกุล</th>
                       <th className="py-3 px-3">ตำแหน่ง</th>
@@ -7982,10 +9493,10 @@ export default function AdminPortal({
                       <th className="py-3 px-3 text-right">ควบคุม</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]/60">
+                  <tbody className="divide-y divide-[#E9E4F5]">
                     {adminsList.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="text-center py-10 text-slate-400 font-medium font-sans">
+                        <td colSpan={8} className="text-center py-10 text-[#64748B] font-medium font-sans">
                           ไม่พบข้อมูลประธานคณะกรรมการหรือวิทยากรแอดมินในฐานข้อมูล
                         </td>
                       </tr>
@@ -7993,40 +9504,40 @@ export default function AdminPortal({
                       adminsList.map(adm => (
                         <tr 
                           key={adm.email} 
-                          className="hover:bg-[#F5F7FA] duration-100 font-medium"
+                          className="hover:bg-[#FAF8F5] duration-100 font-medium"
                           id={`admin-row-${adm.email.replace(/\./g, '_')}`}
                         >
-                          <td className="py-3 px-3 font-mono font-bold text-[#071A4B] tabular-nums">
-                            {adm.staffId || <span className="text-slate-300 italic font-sans font-normal">-</span>}
+                          <td className="py-3 px-3 font-mono font-bold text-[#2E1F47] tabular-nums">
+                            {adm.staffId || <span className="text-[#64748B] italic font-sans font-normal">-</span>}
                           </td>
-                          <td className="py-3 px-3 font-semibold text-[#071A4B]">
+                          <td className="py-3 px-3 font-semibold text-[#2E1F47]">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span>{adm.name}</span>
-                              <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-orange-50 border border-orange-200 text-[#EA580C]">
+                              <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-[#FFF4EC] border border-[#FED7AA] text-[#9A3412]">
                                 Admin
                               </span>
                             </div>
                           </td>
-                          <td className="py-3 px-3 text-slate-600">
-                            {adm.position || <span className="text-slate-300 italic font-normal">-</span>}
+                          <td className="py-3 px-3 text-[#4C3575]">
+                            {adm.position || <span className="text-[#64748B] italic font-normal">-</span>}
                           </td>
-                          <td className="py-3 px-3 text-slate-600">
-                            {adm.department || <span className="text-slate-300 italic font-normal">-</span>}
+                          <td className="py-3 px-3 text-[#4C3575]">
+                            {adm.department || <span className="text-[#64748B] italic font-normal">-</span>}
                           </td>
-                          <td className="py-3 px-3 text-slate-500 font-mono text-[11px]">
+                          <td className="py-3 px-3 text-[#64748B] font-mono text-[11px]">
                             {adm.email}
                           </td>
-                          <td className="py-3 px-3 text-slate-500 tabular-nums">
-                            {adm.phone || <span className="text-slate-300 italic font-normal">-</span>}
+                          <td className="py-3 px-3 text-[#64748B] tabular-nums">
+                            {adm.phone || <span className="text-[#64748B] italic font-normal">-</span>}
                           </td>
-                          <td className="py-3 px-3 text-slate-500 text-center whitespace-nowrap tabular-nums">
+                          <td className="py-3 px-3 text-[#64748B] text-center whitespace-nowrap tabular-nums">
                             {adm.assignedAt ? new Date(adm.assignedAt).toLocaleDateString('th-TH') : '-'}
                           </td>
                           <td className="py-3 px-3 text-right whitespace-nowrap">
                             <div className="flex gap-1.5 items-center justify-end">
                               <button
                                 onClick={() => handleStartEditAdmin(adm)}
-                                className="p-1.5 hover:bg-orange-50 text-[#EA580C] hover:text-[#EA580C] rounded-full transition cursor-pointer"
+                                className="p-1.5 hover:bg-[#FFF4EC] text-[#EA580C] hover:text-[#C2410C] rounded-full transition cursor-pointer"
                                 id={`btn-edit-admin-${adm.email.replace(/\./g, '_')}`}
                                 title="แก้ไขข้อมูลเจ้าหน้าที่"
                               >
@@ -8056,20 +9567,20 @@ export default function AdminPortal({
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             
             {/* Left Form: Select Course, Recipients, Subject, Message */}
-            <div id="email-campaign-form" className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] rounded-2xl p-6 shadow-sm space-y-4 scroll-mt-6">
+            <div id="email-campaign-form" className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] rounded-3xl p-6 shadow-sm space-y-4 scroll-mt-6">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0 shadow-xs">
                   <Mail className="h-4.5 w-4.5" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-2">
-                    <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                    <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                     Campaign Studio
                   </span>
-                  <h3 className="font-extrabold text-[#071A4B] text-base mt-0.5">
-                    ตั้งค่าแคมเปญ<span className="text-[#F97316]">ส่งจดหมายเชิญ</span>
+                  <h3 className="font-extrabold text-[#2E1F47] text-base mt-0.5">
+                    ตั้งค่าแคมเปญ<span className="text-[#EA580C]">ส่งจดหมายเชิญ</span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-1">กำหนดกลุ่มเป้าหมาย หัวข้อ และข้อความจดหมายประชาสัมพันธ์เชิญชวนเข้าร่วมโครงการอบรม</p>
+                  <p className="text-xs text-[#64748B] mt-1">กำหนดกลุ่มเป้าหมาย หัวข้อ และข้อความจดหมายประชาสัมพันธ์เชิญชวนเข้าร่วมโครงการอบรม</p>
                 </div>
               </div>
 
@@ -8100,13 +9611,13 @@ export default function AdminPortal({
               <div className="space-y-3">
                 {/* Quick Reuse Previous Group Selector */}
                 {campaignLogs.length > 0 && (
-                  <div className="bg-orange-50/70 border border-orange-200 rounded-2xl p-3.5 space-y-1.5">
+                  <div className="bg-[#FFF4EC] border border-[#FED7AA] rounded-2xl p-3.5 space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <label className="text-[10px] font-extrabold text-[#071A4B] flex items-center gap-1.5">
+                      <label className="text-[10px] font-extrabold text-[#2E1F47] flex items-center gap-1.5">
                         <Users className="h-3.5 w-3.5 text-[#EA580C]" />
                         <span>ดึงรายชื่อกลุ่มที่เคยส่งในอดีต (ดึงมาส่งครั้งต่อไป)</span>
                       </label>
-                      <span className="text-[9px] font-extrabold text-[#EA580C] bg-white border border-orange-200 px-2 py-0.5 rounded-full tabular-nums">
+                      <span className="text-[9px] font-extrabold text-[#EA580C] bg-white border border-[#FED7AA] px-2 py-0.5 rounded-full tabular-nums">
                         มี {campaignLogs.length} บันทึก
                       </span>
                     </div>
@@ -8121,7 +9632,7 @@ export default function AdminPortal({
                         e.target.value = '';
                       }}
                       defaultValue=""
-                      className="w-full bg-white border border-[#E2E8F0] text-[#071A4B] text-xs rounded-xl px-2.5 py-2 font-semibold focus:border-[#EA580C] focus:outline-none cursor-pointer"
+                      className="w-full bg-white border border-[#DDD6FE] text-[#2E1F47] text-xs rounded-xl px-2.5 py-2 font-semibold focus:border-[#7C3AED] focus:outline-none cursor-pointer"
                     >
                       <option value="" disabled>-- คลิกเลือกกลุ่มจากประวัติที่ผ่านมาเพื่อดึงรายชื่อผู้รับทั้งหมด --</option>
                       {campaignLogs.map(l => {
@@ -8134,7 +9645,7 @@ export default function AdminPortal({
                         );
                       })}
                     </select>
-                    <p className="text-[9px] text-slate-500">
+                    <p className="text-[9px] text-[#7C2D12]">
                       💡 ดึงกลุ่มเป้าหมายเดิมมาพร้อมใช้งานทันที โดยสามารถปรับแก้รายชื่อหรือเลือกหลักสูตรใหม่ได้เลยค่ะ
                     </p>
                   </div>
@@ -8142,11 +9653,11 @@ export default function AdminPortal({
 
                 {/* Course Selection */}
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">เลือกหลักสูตรการอบรม *</label>
+                  <label className="text-[10px] font-bold text-[#4C3575] block">เลือกหลักสูตรการอบรม *</label>
                   <select
                     value={campaignCourseId}
                     onChange={(e) => setCampaignCourseId(e.target.value)}
-                    className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs font-semibold text-slate-800"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                   >
                     {courses.filter(c => !c.archived || c.id === campaignCourseId || showArchivedInDropdown).map(c => (
                       <option key={c.id} value={c.id}>
@@ -8158,11 +9669,11 @@ export default function AdminPortal({
 
                 {/* Target Type */}
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">กลุ่มเป้าหมายผู้รับจดหมาย *</label>
+                  <label className="text-[10px] font-bold text-[#4C3575] block">กลุ่มเป้าหมายผู้รับจดหมาย *</label>
                   <select
                     value={campaignTargetType}
                     onChange={(e) => setCampaignTargetType(e.target.value as any)}
-                    className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs font-semibold text-slate-800"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                   >
                     <option value="all">บุคลากรทั้งหมด ({personnel.length} คน)</option>
                     <option value="custom_dept">ระบุตามหน่วยงาน / สังกัด</option>
@@ -8174,12 +9685,12 @@ export default function AdminPortal({
                 {/* Conditional Fields based on Target Type */}
                 {campaignTargetType === 'custom_dept' && (
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 block">เลือกหน่วยงาน (คลิกเลือกหลายรายการ)</label>
-                    <div className="max-h-32 overflow-y-auto border border-slate-200 rounded-lg p-2 bg-white space-y-1">
+                    <label className="text-[10px] font-bold text-[#4C3575] block">เลือกหน่วยงาน (คลิกเลือกหลายรายการ)</label>
+                    <div className="max-h-32 overflow-y-auto border border-[#DDD6FE] rounded-xl p-2 bg-white space-y-1">
                       {Array.from(new Set(personnel.map(p => p.department).filter(Boolean))).map(dept => {
                         const isChecked = campaignDepts.includes(dept);
                         return (
-                          <label key={dept} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                          <label key={dept} className="flex items-center gap-2 text-xs text-[#2E1F47] cursor-pointer">
                             <input
                               type="checkbox"
                               checked={isChecked}
@@ -8190,7 +9701,7 @@ export default function AdminPortal({
                                   setCampaignDepts([...campaignDepts, dept]);
                                 }
                               }}
-                              className="rounded border-slate-300 text-orange-600 focus:ring-orange-500"
+                              className="rounded border-[#DDD6FE] text-[#7C3AED] focus:ring-[#7C3AED]"
                             />
                             <span>{dept}</span>
                           </label>
@@ -8202,12 +9713,12 @@ export default function AdminPortal({
 
                 {campaignTargetType === 'position' && (
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 block">เลือกประเภท / ตำแหน่ง</label>
-                    <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-lg p-2 bg-white space-y-1.5">
+                    <label className="text-[10px] font-bold text-[#4C3575] block">เลือกประเภท / ตำแหน่ง</label>
+                    <div className="max-h-36 overflow-y-auto border border-[#DDD6FE] rounded-xl p-2 bg-white space-y-1.5">
                       {PREDEFINED_POSITIONS.map(pos => {
                         const isChecked = campaignPositions.includes(pos);
                         return (
-                          <label key={pos} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                          <label key={pos} className="flex items-center gap-2 text-xs text-[#2E1F47] cursor-pointer">
                             <input
                               type="checkbox"
                               checked={isChecked}
@@ -8218,7 +9729,7 @@ export default function AdminPortal({
                                   setCampaignPositions([...campaignPositions, pos]);
                                 }
                               }}
-                              className="rounded border-slate-300 text-orange-600 focus:ring-orange-500"
+                              className="rounded border-[#DDD6FE] text-[#7C3AED] focus:ring-[#7C3AED]"
                             />
                             <span>{pos}</span>
                           </label>
@@ -8229,9 +9740,9 @@ export default function AdminPortal({
                 )}
 
                 {campaignTargetType === 'specific_personnel' && (
-                  <div className="space-y-3 bg-slate-100/50 p-3 rounded-xl border border-slate-200/50">
+                  <div className="space-y-3 bg-[#F5F3FF] p-3.5 rounded-2xl border border-[#DDD6FE]">
                     <div className="flex items-center justify-between">
-                      <label className="text-[10px] font-extrabold text-slate-600 tracking-wide block uppercase">
+                      <label className="text-[10px] font-extrabold text-[#4C3575] tracking-wide block uppercase">
                         ตัวช่วยกรองและเลือกรายบุคคลแบบรวดเร็ว
                       </label>
                       <button
@@ -8241,7 +9752,7 @@ export default function AdminPortal({
                           setCampaignSpecificDeptFilter('');
                           setCampaignSpecificPosFilter('');
                         }}
-                        className="text-[9px] font-extrabold text-orange-600 hover:underline flex items-center gap-0.5 cursor-pointer"
+                        className="text-[9px] font-extrabold text-[#EA580C] hover:underline flex items-center gap-0.5 cursor-pointer"
                       >
                         ล้างการกรอง
                       </button>
@@ -8251,24 +9762,24 @@ export default function AdminPortal({
                     <div className="space-y-1.5">
                       {/* Search Input */}
                       <div className="relative">
-                        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#7C3AED]/60" />
                         <input
                           type="text"
                           placeholder="ค้นหาชื่อ, รหัส, สังกัด หรือตำแหน่ง..."
                           value={personnelSearchQuery}
                           onChange={(e) => setPersonnelSearchQuery(e.target.value)}
-                          className="w-full bg-white border border-[#E2E8F0] pl-8 pr-3 py-1.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                          className="w-full bg-white border border-[#DDD6FE] pl-8 pr-3 py-1.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                         />
                       </div>
 
                       {/* Dropdown Filters (Dept and Pos) */}
                       <div className="grid grid-cols-2 gap-1.5">
                         <div>
-                          <label className="text-[8px] font-bold text-slate-400 block mb-0.5">แผนก/สังกัด</label>
+                          <label className="text-[8px] font-bold text-[#64748B] block mb-0.5">แผนก/สังกัด</label>
                           <select
                             value={campaignSpecificDeptFilter}
                             onChange={(e) => setCampaignSpecificDeptFilter(e.target.value)}
-                            className="w-full bg-white border border-[#E2E8F0] px-2 py-1 rounded-lg text-[10px] font-semibold text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                            className="w-full bg-white border border-[#DDD6FE] px-2 py-1 rounded-lg text-[10px] font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                           >
                             <option value="">ทั้งหมด</option>
                             {Array.from(new Set(personnel.map(p => p.department).filter(Boolean))).sort().map(dept => (
@@ -8277,11 +9788,11 @@ export default function AdminPortal({
                           </select>
                         </div>
                         <div>
-                          <label className="text-[8px] font-bold text-slate-400 block mb-0.5">ประเภท/ตำแหน่ง</label>
+                          <label className="text-[8px] font-bold text-[#64748B] block mb-0.5">ประเภท/ตำแหน่ง</label>
                           <select
                             value={campaignSpecificPosFilter}
                             onChange={(e) => setCampaignSpecificPosFilter(e.target.value)}
-                            className="w-full bg-white border border-[#E2E8F0] px-2 py-1 rounded-lg text-[10px] font-semibold text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                            className="w-full bg-white border border-[#DDD6FE] px-2 py-1 rounded-lg text-[10px] font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                           >
                             <option value="">ทั้งหมด</option>
                             <option value="คณบดี">คณบดี</option>
@@ -8335,7 +9846,7 @@ export default function AdminPortal({
 
                       return (
                         <div className="space-y-2">
-                          <div className="flex items-center justify-between text-[10px] text-slate-500 font-bold bg-white p-1.5 rounded-lg border border-[#E2E8F0] tabular-nums">
+                          <div className="flex items-center justify-between text-[10px] text-[#4C3575] font-bold bg-white p-1.5 rounded-lg border border-[#DDD6FE] tabular-nums">
                             <span>กรองเจอ: <strong className="text-[#EA580C]">{filteredForSelection.length}</strong> คน</span>
                             <span>เลือกอยู่: <strong className="text-emerald-600">{selectedInFilter.length}</strong> คน</span>
                           </div>
@@ -8345,7 +9856,7 @@ export default function AdminPortal({
                               type="button"
                               onClick={handleSelectFilteredAll}
                               disabled={filteredForSelection.length === 0}
-                              className="flex-1 min-w-[70px] bg-[#F97316] hover:bg-[#EA580C] disabled:bg-slate-300 text-white font-bold py-1.5 px-2 rounded-full text-[9px] transition-all text-center flex items-center justify-center gap-0.5 cursor-pointer tabular-nums"
+                              className="flex-1 min-w-[70px] bg-[#EA580C] hover:bg-[#C2410C] disabled:bg-slate-300 text-white font-bold py-1.5 px-2 rounded-full text-[9px] transition-all text-center flex items-center justify-center gap-0.5 cursor-pointer tabular-nums"
                             >
                               <span>เลือกทั้งหมด {filteredForSelection.length} คน</span>
                             </button>
@@ -8353,7 +9864,7 @@ export default function AdminPortal({
                               type="button"
                               onClick={handleDeselectFilteredAll}
                               disabled={selectedInFilter.length === 0}
-                              className="flex-1 min-w-[70px] bg-rose-50 hover:bg-rose-100 disabled:bg-slate-50 disabled:text-slate-400 text-rose-600 border border-rose-200 disabled:border-[#E2E8F0] font-bold py-1.5 px-2 rounded-full text-[9px] transition-all text-center flex items-center justify-center gap-0.5 cursor-pointer"
+                              className="flex-1 min-w-[70px] bg-rose-50 hover:bg-rose-100 disabled:bg-slate-50 disabled:text-slate-400 text-rose-600 border border-rose-200 disabled:border-[#E9E4F5] font-bold py-1.5 px-2 rounded-full text-[9px] transition-all text-center flex items-center justify-center gap-0.5 cursor-pointer"
                             >
                               <span>ยกเลิกกลุ่มนี้</span>
                             </button>
@@ -8361,14 +9872,14 @@ export default function AdminPortal({
                               type="button"
                               onClick={() => setCampaignCustomRecipients([])}
                               disabled={campaignCustomRecipients.length === 0}
-                              className="bg-white border border-[#E2E8F0] hover:border-[#071A4B] disabled:bg-slate-100 text-[#071A4B] disabled:text-slate-400 font-bold py-1.5 px-2.5 rounded-full text-[9px] transition-all text-center flex items-center justify-center cursor-pointer"
+                              className="bg-white border border-[#DDD6FE] hover:border-[#7C3AED] disabled:bg-slate-100 text-[#2E1F47] disabled:text-slate-400 font-bold py-1.5 px-2.5 rounded-full text-[9px] transition-all text-center flex items-center justify-center cursor-pointer"
                             >
                               <span>ล้างทั้งหมด</span>
                             </button>
                           </div>
 
                           {/* Scrollable list with checkboxes */}
-                          <div className="border border-slate-200 rounded-lg max-h-48 overflow-y-auto bg-white divide-y divide-slate-100">
+                          <div className="border border-[#DDD6FE] rounded-xl max-h-48 overflow-y-auto bg-white divide-y divide-[#E9E4F5]">
                             {filteredForSelection.length === 0 ? (
                               <div className="p-4 text-xs text-slate-400 text-center">ไม่พบผลลัพธ์บุคลากรตามตัวกรอง</div>
                             ) : (
@@ -8377,7 +9888,7 @@ export default function AdminPortal({
                                 return (
                                   <label
                                     key={person.id}
-                                    className="p-1.5 px-2.5 flex items-center gap-2.5 hover:bg-slate-50 transition cursor-pointer select-none"
+                                    className="p-1.5 px-2.5 flex items-center gap-2.5 hover:bg-[#F5F3FF] transition cursor-pointer select-none"
                                   >
                                     <input
                                       type="checkbox"
@@ -8389,11 +9900,11 @@ export default function AdminPortal({
                                           addCampaignRecipient(person);
                                         }
                                       }}
-                                      className="rounded border-slate-300 text-orange-600 focus:ring-orange-500 h-3.5 w-3.5"
+                                      className="rounded border-[#DDD6FE] text-[#7C3AED] focus:ring-[#7C3AED] h-3.5 w-3.5"
                                     />
                                     <div className="text-left pr-2 overflow-hidden flex-1">
-                                      <div className="text-xs font-bold text-slate-800 truncate">{person.name}</div>
-                                      <div className="text-[9px] text-slate-500 font-mono truncate">
+                                      <div className="text-xs font-bold text-[#2E1F47] truncate">{person.name}</div>
+                                      <div className="text-[9px] text-[#64748B] font-mono truncate">
                                         {person.id} • {person.position} • {person.department}
                                       </div>
                                     </div>
@@ -8411,7 +9922,7 @@ export default function AdminPortal({
                 {campaignTargetType === 'specific_personnel' && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <label className="text-[10px] font-bold text-slate-500 block">
+                      <label className="text-[10px] font-bold text-[#4C3575] block">
                         รายชื่อที่เลือกส่งเมล ({campaignCustomRecipients.length} คน)
                       </label>
                       {campaignCustomRecipients.some(cr => !cr.email || !cr.email.trim().includes('@')) && (
@@ -8422,7 +9933,7 @@ export default function AdminPortal({
                             setCampaignCustomRecipients(prev => prev.filter(cr => cr.email && cr.email.trim().includes('@')));
                             alert(`ตัดรายชื่อที่ไม่มีอีเมลออกเรียบร้อยแล้ว ${withoutEmail} คนค่ะ`);
                           }}
-                          className="text-[10px] font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 py-0.5 rounded cursor-pointer transition flex items-center gap-1"
+                          className="text-[10px] font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2.5 py-0.5 rounded-full cursor-pointer transition flex items-center gap-1"
                         >
                           <span>🚫 ตัดคนที่ไม่มีอีเมลออก ({campaignCustomRecipients.filter(cr => !cr.email || !cr.email.trim().includes('@')).length} คน)</span>
                         </button>
@@ -8430,7 +9941,7 @@ export default function AdminPortal({
                     </div>
 
                     {campaignCustomRecipients.some(cr => !cr.email || !cr.email.trim().includes('@')) && (
-                      <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-start gap-2 animate-in fade-in duration-150">
+                      <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2 animate-in fade-in duration-150">
                         <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
                         <div className="flex-1 text-[11px] leading-relaxed">
                           <strong>แจ้งเตือน:</strong> มีผู้รับ <strong>{campaignCustomRecipients.filter(cr => !cr.email || !cr.email.trim().includes('@')).length} คน</strong> ที่ยังไม่มีที่อยู่อีเมลในระบบ หากสั่งส่ง ระบบจะข้ามท่านเหล่านี้โดยอัตโนมัติ คุณสามารถคลิก <strong>"รายชื่อ"</strong> ด้านล่างเพื่อกรอกอีเมล หรือคลิก <strong>"ตัดคนที่ไม่มีอีเมลออก"</strong> เพื่อให้ยอดตรงกันได้ค่ะ
@@ -8439,18 +9950,18 @@ export default function AdminPortal({
                     )}
 
                     {campaignCustomRecipients.length === 0 ? (
-                      <div className="text-xs text-slate-400 italic bg-white p-3 rounded-lg text-center border border-dashed border-slate-200">
+                      <div className="text-xs text-slate-400 italic bg-[#FAF8F5] p-3 rounded-xl text-center border border-dashed border-[#DDD6FE]">
                         ยังไม่ได้เลือกบุคลากรเลยค่ะ ค้นหาและคลิกปุ่มเลือกเพื่อเพิ่มรายชื่อได้ด้านบนค่ะ
                       </div>
                     ) : (
-                      <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 border border-slate-200 rounded-lg bg-white">
+                      <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 border border-[#DDD6FE] rounded-xl bg-white">
                         {campaignCustomRecipients.map(cr => {
                           const hasEmail = cr.email && cr.email.trim().includes('@');
                           return (
                             <div 
                               key={cr.id} 
                               className={`flex items-center gap-1 border pl-2.5 pr-1.5 py-1 rounded-full text-[10px] font-semibold ${
-                                hasEmail ? 'bg-[#F5F7FA] border-[#E2E8F0] text-[#071A4B]' : 'bg-rose-50 border-rose-200 text-rose-800'
+                                hasEmail ? 'bg-[#F5F3FF] border-[#DDD6FE] text-[#2E1F47]' : 'bg-rose-50 border-rose-200 text-rose-800'
                               }`}
                             >
                               <span>{cr.name} ({cr.position || 'ทั่วไป'})</span>
@@ -8468,7 +9979,7 @@ export default function AdminPortal({
                                 type="button"
                                 title="ลบออกจากกลุ่มนี้"
                                 onClick={() => removeCampaignRecipient(cr.id)}
-                                className="text-slate-400 hover:text-rose-600 hover:bg-slate-200 rounded-full w-4 h-4 flex items-center justify-center font-bold transition cursor-pointer"
+                                className="text-[#64748B] hover:text-rose-600 hover:bg-[#EDE9FE] rounded-full w-4 h-4 flex items-center justify-center font-bold transition cursor-pointer"
                               >
                                 ✕
                               </button>
@@ -8482,19 +9993,19 @@ export default function AdminPortal({
 
                 {/* Campaign Send Type Toggle */}
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">รูปแบบการจัดส่ง (Email Dispatch Method) *</label>
-                  <div className="grid grid-cols-2 gap-1.5 bg-[#F5F7FA] p-1 rounded-full border border-[#E2E8F0]">
+                  <label className="text-[10px] font-bold text-[#4C3575] block">รูปแบบการจัดส่ง (Email Dispatch Method) *</label>
+                  <div className="grid grid-cols-2 gap-1.5 bg-[#F5F3FF] p-1 rounded-full border border-[#DDD6FE]">
                     <button
                       type="button"
                       onClick={() => setCampaignSendType('individual')}
                       className={`py-1.5 px-2.5 rounded-full text-center text-xs font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                         campaignSendType === 'individual'
-                          ? 'bg-[#071A4B] text-white shadow-xs'
-                          : 'text-slate-600 hover:text-[#071A4B]'
+                          ? 'bg-[#7C3AED] text-white shadow-xs'
+                          : 'text-[#4C3575] hover:text-[#2E1F47]'
                       }`}
                     >
                       <span className="truncate">✉️ ส่งแยกรายบุคคล</span>
-                      <span className="text-[8px] opacity-80 font-normal">ระบุชื่อรายคน (เรียน อาจารย์ [ชื่อ])</span>
+                      <span className="text-[8px] opacity-85 font-normal">ระบุชื่อรายคน (เรียน อาจารย์ [ชื่อ])</span>
                     </button>
                     <button
                       type="button"
@@ -8508,22 +10019,22 @@ export default function AdminPortal({
                       }}
                       className={`py-1.5 px-2.5 rounded-full text-center text-xs font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                         campaignSendType === 'group_to'
-                          ? 'bg-[#071A4B] text-white shadow-xs'
-                          : 'text-slate-600 hover:text-[#071A4B]'
+                          ? 'bg-[#7C3AED] text-white shadow-xs'
+                          : 'text-[#4C3575] hover:text-[#2E1F47]'
                       }`}
                     >
                       <span className="truncate">📬 ส่งกลุ่ม To ทุกคน</span>
-                      <span className="text-[8px] opacity-80 font-normal">To ทุกคน (เรียน อาจารย์ทุกท่าน)</span>
+                      <span className="text-[8px] opacity-85 font-normal">To ทุกคน (เรียน อาจารย์ทุกท่าน)</span>
                     </button>
                   </div>
                 </div>
 
                 {/* CC Admin Toggle */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between p-3 bg-[#F5F7FA] rounded-xl border border-[#E2E8F0]">
+                  <div className="flex items-center justify-between p-3 bg-[#FAF8F5] rounded-2xl border border-[#E9E4F5]">
                     <div className="space-y-0.5">
-                      <span className="text-xs font-semibold text-[#071A4B] block">สำเนาถึงผู้ดูแลระบบ (CC to Admin)</span>
-                      <span className="text-[10px] text-slate-500 block">ส่งสำเนาอีเมลแคมเปญนี้เพื่อใช้เก็บหลักฐาน</span>
+                      <span className="text-xs font-semibold text-[#2E1F47] block">สำเนาถึงผู้ดูแลระบบ (CC to Admin)</span>
+                      <span className="text-[10px] text-[#64748B] block">ส่งสำเนาอีเมลแคมเปญนี้เพื่อใช้เก็บหลักฐาน</span>
                     </div>
                     <label className="relative inline-flex items-center cursor-pointer select-none">
                       <input
@@ -8538,13 +10049,13 @@ export default function AdminPortal({
                         }}
                         className="sr-only peer"
                       />
-                      <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#F97316]"></div>
+                      <div className="w-9 h-5 bg-[#DDD6FE] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-[#DDD6FE] after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#EA580C]"></div>
                     </label>
                   </div>
 
                   {campaignCcAdmin && (
-                    <div className="p-3 bg-[#F5F7FA] border border-[#E2E8F0] rounded-xl space-y-2 max-h-48 overflow-y-auto animate-fadeIn">
-                      <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">เลือกรายชื่อผู้รับ CC (Admins to CC):</p>
+                    <div className="p-3 bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl space-y-2 max-h-48 overflow-y-auto animate-fadeIn">
+                      <p className="text-[10px] font-bold text-[#4C3575] uppercase tracking-wider">เลือกรายชื่อผู้รับ CC (Admins to CC):</p>
                       {adminsList.length === 0 ? (
                         <p className="text-[11px] text-slate-400 italic">ไม่พบรายชื่อแอดมินในระบบ</p>
                       ) : (
@@ -8552,7 +10063,7 @@ export default function AdminPortal({
                           {adminsList.map(adm => {
                             const isCurrentUser = adm.email.toLowerCase() === (userEmail || '').toLowerCase();
                             return (
-                              <label key={adm.email} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer hover:bg-white p-1.5 rounded-lg transition-colors">
+                              <label key={adm.email} className="flex items-center gap-2 text-xs text-[#2E1F47] cursor-pointer hover:bg-white p-1.5 rounded-xl transition-colors">
                                 <input
                                   type="checkbox"
                                   checked={campaignCcEmails.includes(adm.email.toLowerCase())}
@@ -8564,10 +10075,10 @@ export default function AdminPortal({
                                       setCampaignCcEmails(prev => prev.filter(em => em !== email));
                                     }
                                   }}
-                                  className="rounded text-[#EA580C] focus:ring-[#EA580C] h-3.5 w-3.5 border-slate-300"
+                                  className="rounded text-[#EA580C] focus:ring-[#EA580C] h-3.5 w-3.5 border-[#DDD6FE]"
                                 />
                                 <span className="truncate">
-                                  <strong className="text-[#071A4B]">{adm.name}</strong> <span className="text-slate-400 font-mono text-[10px]">({adm.email})</span> {isCurrentUser && <span className="ml-1 text-[10px] px-1.5 bg-orange-50 text-[#EA580C] border border-orange-200 font-bold rounded-full">คุณ</span>}
+                                  <strong className="text-[#2E1F47]">{adm.name}</strong> <span className="text-[#64748B] font-mono text-[10px]">({adm.email})</span> {isCurrentUser && <span className="ml-1 text-[10px] px-1.5 bg-[#FFF4EC] text-[#EA580C] border border-[#FED7AA] font-bold rounded-full">คุณ</span>}
                                 </span>
                               </label>
                             );
@@ -8580,21 +10091,21 @@ export default function AdminPortal({
 
                 {/* Campaign Subject */}
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">หัวเรื่องจดหมาย (Email Subject) *</label>
+                  <label className="text-[10px] font-bold text-[#4C3575] block">หัวเรื่องจดหมาย (Email Subject) *</label>
                   <input
                     type="text"
                     required
                     value={campaignSubject}
                     onChange={(e) => setCampaignSubject(e.target.value)}
-                    className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                   />
                 </div>
 
                 {/* Campaign Message */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-bold text-slate-500 block">เนื้อหาจดหมาย (รองรับ {"{name}"}, {"{course_title}"}, {"{speaker}"}, {"{date_time}"}) *</label>
-                    <span className="text-[9px] text-[#EA580C] font-semibold bg-orange-50 px-2 py-0.5 rounded-full border border-orange-200">
+                    <label className="text-[10px] font-bold text-[#4C3575] block">เนื้อหาจดหมาย (รองรับ {"{name}"}, {"{course_title}"}, {"{speaker}"}, {"{date_time}"}) *</label>
+                    <span className="text-[9px] text-[#EA580C] font-semibold bg-[#FFF4EC] px-2 py-0.5 rounded-full border border-[#FED7AA]">
                       {campaignSendType === 'individual' ? '✉️ ส่งรายบุคคล' : '📬 ส่ง To ทุกคน'}
                     </span>
                   </div>
@@ -8618,7 +10129,7 @@ export default function AdminPortal({
                     className={`font-bold h-10 rounded-full text-xs transition flex items-center justify-center gap-1 cursor-pointer border px-3 tabular-nums ${
                       getCampaignRecipients().some(r => !r.email || !r.email.trim().includes('@'))
                         ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
-                        : 'bg-white hover:bg-slate-50 text-[#071A4B] border-[#E2E8F0] hover:border-[#071A4B]'
+                        : 'bg-white hover:bg-[#F5F3FF] text-[#2E1F47] border-[#DDD6FE] hover:border-[#7C3AED]'
                     }`}
                   >
                     <Users className="h-3.5 w-3.5 text-[#EA580C] shrink-0" />
@@ -8633,10 +10144,10 @@ export default function AdminPortal({
                   <button
                     type="button"
                     onClick={() => setShowPreSendModal(true)}
-                    className="bg-[#071A4B] hover:bg-[#0D2566] text-white font-bold h-10 rounded-full text-xs transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer px-3"
+                    className="bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold h-10 rounded-full text-xs transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer px-3"
                     title="ดูตัวอย่างการแสดงผลก่อนส่งจริง"
                   >
-                    <Eye className="h-3.5 w-3.5 text-[#EA580C]" />
+                    <Eye className="h-3.5 w-3.5 text-orange-200" />
                     <span className="truncate">ดูตัวอย่างก่อนส่ง</span>
                   </button>
                   
@@ -8644,7 +10155,7 @@ export default function AdminPortal({
                     type="button"
                     onClick={() => setShowPreSendModal(true)}
                     disabled={sendingCampaignMessage || getCampaignRecipients().length === 0}
-                    className="bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-50 text-white font-bold h-10 rounded-full text-xs shadow-sm transition flex items-center justify-center gap-1.5 cursor-pointer px-3"
+                    className="bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-50 text-white font-bold h-10 rounded-full text-xs shadow-sm transition flex items-center justify-center gap-1.5 cursor-pointer px-3"
                   >
                     {sendingCampaignMessage ? (
                       <span>กำลังจัดส่ง...</span>
@@ -8660,24 +10171,24 @@ export default function AdminPortal({
             </div>
 
             {/* Right Panel: Live Simulated Email Preview */}
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-sm col-span-2 overflow-hidden flex flex-col justify-between" id="campaign-preview-container">
+            <div className="bg-white border border-[#E9E4F5] rounded-3xl shadow-sm col-span-2 overflow-hidden flex flex-col justify-between" id="campaign-preview-container">
               <div className="flex-1 min-h-0 flex flex-col">
-                <div className="flex flex-wrap justify-between items-center gap-2 bg-[#071A4B] p-3.5 text-white shrink-0">
+                <div className="flex flex-wrap justify-between items-center gap-2 bg-[#EDE9FE] p-3.5 text-[#2E1F47] border-b border-[#DDD6FE] shrink-0">
                   <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-[#F97316]"></span>
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#EA580C]"></span>
                     <span className="font-extrabold text-xs">ตัวอย่างจดหมายจริง (Live Preview)</span>
                   </div>
 
                   {/* Viewport Width Controls, Height Expansion & Full Preview Modal Trigger */}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <div className="bg-[#0D2566] p-0.5 rounded-full flex items-center gap-1 border border-slate-700 text-[10px]">
+                    <div className="bg-white/85 p-0.5 rounded-full flex items-center gap-1 border border-[#DDD6FE] text-[10px]">
                       <button
                         type="button"
                         onClick={() => setPreviewViewport('desktop')}
                         className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${
                           previewViewport === 'desktop'
-                            ? 'bg-[#F97316] text-white'
-                            : 'text-slate-300 hover:text-white'
+                            ? 'bg-[#EA580C] text-white'
+                            : 'text-[#4C3575] hover:text-[#2E1F47]'
                         }`}
                         title="มุมมองจอคอมพิวเตอร์ (600px)"
                       >
@@ -8688,8 +10199,8 @@ export default function AdminPortal({
                         onClick={() => setPreviewViewport('mobile')}
                         className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${
                           previewViewport === 'mobile'
-                            ? 'bg-[#F97316] text-white'
-                            : 'text-slate-300 hover:text-white'
+                            ? 'bg-[#EA580C] text-white'
+                            : 'text-[#4C3575] hover:text-[#2E1F47]'
                         }`}
                         title="มุมมองจอมือถือ (375px)"
                       >
@@ -8700,8 +10211,8 @@ export default function AdminPortal({
                         onClick={() => setPreviewViewport('narrow')}
                         className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${
                           previewViewport === 'narrow'
-                            ? 'bg-[#F97316] text-white'
-                            : 'text-slate-300 hover:text-white'
+                            ? 'bg-[#EA580C] text-white'
+                            : 'text-[#4C3575] hover:text-[#2E1F47]'
                         }`}
                         title="มุมมองจอแคบพิเศษ (320px) สำหรับทดสอบบนจอเล็ก"
                       >
@@ -8710,14 +10221,14 @@ export default function AdminPortal({
                     </div>
 
                     {/* Height & Scroll Action Helpers */}
-                    <div className="bg-[#0D2566] p-0.5 rounded-full flex items-center gap-0.5 border border-slate-700 text-[10px]">
+                    <div className="bg-white/85 p-0.5 rounded-full flex items-center gap-0.5 border border-[#DDD6FE] text-[10px]">
                       <button
                         type="button"
                         onClick={() => setPreviewExpandedHeight(!previewExpandedHeight)}
                         className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${
                           previewExpandedHeight
-                            ? 'bg-[#F97316] text-white font-extrabold'
-                            : 'text-slate-300 hover:text-white'
+                            ? 'bg-[#7C3AED] text-white font-extrabold'
+                            : 'text-[#4C3575] hover:text-[#2E1F47]'
                         }`}
                         title={previewExpandedHeight ? 'คลิกเพื่อย่อกลับเป็นกล่องเลื่อนปกติ' : 'คลิกเพื่อขยายจดหมายเต็มความยาวโดยไม่จำกัดความสูง'}
                       >
@@ -8730,7 +10241,7 @@ export default function AdminPortal({
                             mainPreviewScrollRef.current.scrollTo({ top: mainPreviewScrollRef.current.scrollHeight, behavior: 'smooth' });
                           }
                         }}
-                        className="px-2 py-0.5 rounded-full text-slate-300 hover:text-white transition cursor-pointer font-bold"
+                        className="px-2 py-0.5 rounded-full text-[#4C3575] hover:text-[#2E1F47] transition cursor-pointer font-bold"
                         title="เลื่อนดูเนื้อหาท้ายจดหมาย"
                       >
                         ⬇️ ล่างสุด
@@ -8742,7 +10253,7 @@ export default function AdminPortal({
                             mainPreviewScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
                           }
                         }}
-                        className="px-2 py-0.5 rounded-full text-slate-300 hover:text-white transition cursor-pointer font-bold"
+                        className="px-2 py-0.5 rounded-full text-[#4C3575] hover:text-[#2E1F47] transition cursor-pointer font-bold"
                         title="เลื่อนขึ้นบนสุด"
                       >
                         ⬆️ บนสุด
@@ -8752,17 +10263,17 @@ export default function AdminPortal({
                 </div>
 
                 {/* Email visual envelope & typography quick bar */}
-                <div className="p-3.5 bg-[#F5F7FA] border-b border-[#E2E8F0] text-xs text-slate-600 space-y-1.5 font-mono shrink-0">
-                  <div className="flex flex-wrap items-center justify-between gap-1 pb-1.5 border-b border-[#E2E8F0] text-[10px] font-sans">
-                    <div className="flex items-center gap-1 text-[#071A4B] font-bold">
+                <div className="p-3.5 bg-[#FAF8F5] border-b border-[#E9E4F5] text-xs text-[#64748B] space-y-1.5 font-mono shrink-0">
+                  <div className="flex flex-wrap items-center justify-between gap-1 pb-1.5 border-b border-[#E9E4F5] text-[10px] font-sans">
+                    <div className="flex items-center gap-1 text-[#2E1F47] font-bold">
                       <span>🎨 ปรับการแสดงผล:</span>
-                      <div className="inline-flex bg-white rounded-full border border-[#E2E8F0] p-0.5 text-[9px]">
+                      <div className="inline-flex bg-white rounded-full border border-[#DDD6FE] p-0.5 text-[9px]">
                         {(['13px', '14px', '15px'] as const).map(size => (
                           <button
                             key={size}
                             type="button"
                             onClick={() => setEmailTextFontSize(size)}
-                            className={`px-2 py-0.5 rounded-full transition cursor-pointer ${emailTextFontSize === size ? 'bg-[#F97316] text-white font-bold' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                            className={`px-2 py-0.5 rounded-full transition cursor-pointer ${emailTextFontSize === size ? 'bg-[#EA580C] text-white font-bold' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                             title={`ขนาดตัวอักษร ${size}`}
                           >
                             {size}
@@ -8770,11 +10281,11 @@ export default function AdminPortal({
                         ))}
                       </div>
 
-                      <div className="inline-flex bg-white rounded-full border border-[#E2E8F0] p-0.5 text-[9px]">
+                      <div className="inline-flex bg-white rounded-full border border-[#DDD6FE] p-0.5 text-[9px]">
                         <button
                           type="button"
                           onClick={() => setEmailTextAlign('left')}
-                          className={`px-2 py-0.5 rounded-full transition cursor-pointer ${emailTextAlign === 'left' ? 'bg-[#F97316] text-white font-bold' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                          className={`px-2 py-0.5 rounded-full transition cursor-pointer ${emailTextAlign === 'left' ? 'bg-[#EA580C] text-white font-bold' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                           title="จัดชิดซ้าย (ค่าเริ่มต้น)"
                         >
                           ชิดซ้าย
@@ -8782,18 +10293,18 @@ export default function AdminPortal({
                         <button
                           type="button"
                           onClick={() => setEmailTextAlign('justify')}
-                          className={`px-2 py-0.5 rounded-full transition cursor-pointer ${emailTextAlign === 'justify' ? 'bg-[#F97316] text-white font-bold' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                          className={`px-2 py-0.5 rounded-full transition cursor-pointer ${emailTextAlign === 'justify' ? 'bg-[#EA580C] text-white font-bold' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                           title="จัดกระจายเต็มบรรทัด (Thai Justified)"
                         >
                           เต็มบรรทัด
                         </button>
                       </div>
 
-                      <div className="inline-flex bg-white rounded-full border border-[#E2E8F0] p-0.5 text-[9px]">
+                      <div className="inline-flex bg-white rounded-full border border-[#DDD6FE] p-0.5 text-[9px]">
                         <button
                           type="button"
                           onClick={() => setEmailWrapMode('natural')}
-                          className={`px-2 py-0.5 rounded-full transition cursor-pointer ${emailWrapMode === 'natural' ? 'bg-[#F97316] text-white font-bold' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                          className={`px-2 py-0.5 rounded-full transition cursor-pointer ${emailWrapMode === 'natural' ? 'bg-[#EA580C] text-white font-bold' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                           title="ตัดคำตามพจนานุกรมไทยอัตโนมัติ"
                         >
                           คำไทยธรรมชาติ
@@ -8801,7 +10312,7 @@ export default function AdminPortal({
                         <button
                           type="button"
                           onClick={() => setEmailWrapMode('keep_all')}
-                          className={`px-2 py-0.5 rounded-full transition cursor-pointer ${emailWrapMode === 'keep_all' ? 'bg-[#F97316] text-white font-bold' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                          className={`px-2 py-0.5 rounded-full transition cursor-pointer ${emailWrapMode === 'keep_all' ? 'bg-[#EA580C] text-white font-bold' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                           title="ไม่แยกคำย่อย (Keep All)"
                         >
                           ไม่แยกคำ
@@ -8809,14 +10320,14 @@ export default function AdminPortal({
                       </div>
                     </div>
 
-                    <span className="text-[9px] text-slate-500 tabular-nums">
+                    <span className="text-[9px] text-[#64748B] tabular-nums">
                       กว้าง: {previewViewport === 'narrow' ? '320px' : previewViewport === 'mobile' ? '375px' : '600px'}
                     </span>
                   </div>
 
                   <p className="flex shrink-0">
-                    <span className="text-slate-400 w-16">จาก:</span>
-                    <strong className="text-[#071A4B]">สำนักมาตรฐานคุณภาพการศึกษา ม.กรุงเทพ &lt;buqa@bu.ac.th&gt;</strong>
+                    <span className="text-[#64748B] w-16">จาก:</span>
+                    <strong className="text-[#2E1F47]">สำนักมาตรฐานคุณภาพการศึกษา ม.กรุงเทพ &lt;buqa@bu.ac.th&gt;</strong>
                   </p>
                   {(() => {
                     const previewList = getCampaignRecipients();
@@ -8830,21 +10341,21 @@ export default function AdminPortal({
                     return (
                       <>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-slate-400 w-16 shrink-0">ถึง:</span>
+                          <span className="text-[#64748B] w-16 shrink-0">ถึง:</span>
                           <div className="flex flex-wrap items-center gap-2 flex-1">
-                            <span className="text-blue-700 font-extrabold bg-blue-50 px-2 py-0.5 rounded border border-blue-100 text-xs">
+                            <span className="text-[#5B21B6] font-extrabold bg-[#F5F3FF] px-2.5 py-0.5 rounded-full border border-[#DDD6FE] text-xs">
                               {campaignSendType === 'individual'
                                 ? (activePerson ? `${activePerson.name} <${activePerson.email || 'ไม่มีอีเมล'}>` : '[ส่งแยกรายบุคคล - ระบุชื่อตามรายชื่อผู้รับ]')
                                 : '[ส่งกลุ่ม To ทุกคน - เรียน อาจารย์ทุกท่าน]'}
                             </span>
                             {campaignSendType === 'individual' && hasRecipients && (
-                              <div className="flex items-center gap-1 bg-white border border-[#E2E8F0] rounded-lg px-2 py-0.5 text-xs shadow-xs">
-                                <span className="text-slate-500 text-[10px] font-bold">เลื่อนดูตัวอย่าง:</span>
+                              <div className="flex items-center gap-1 bg-white border border-[#DDD6FE] rounded-xl px-2 py-0.5 text-xs shadow-xs">
+                                <span className="text-[#64748B] text-[10px] font-bold">เลื่อนดูตัวอย่าง:</span>
                                 <button
                                   type="button"
                                   onClick={() => setPreviewRecipientIndex(prev => Math.max(0, prev - 1))}
                                   disabled={safeIdx <= 0}
-                                  className="px-1.5 py-0.5 hover:bg-slate-100 disabled:opacity-30 rounded text-slate-700 font-bold cursor-pointer"
+                                  className="px-1.5 py-0.5 hover:bg-[#F5F3FF] disabled:opacity-30 rounded text-[#2E1F47] font-bold cursor-pointer"
                                   title="ผู้รับคนก่อนหน้า"
                                 >
                                   ◀
@@ -8852,7 +10363,7 @@ export default function AdminPortal({
                                 <select
                                   value={safeIdx}
                                   onChange={(e) => setPreviewRecipientIndex(Number(e.target.value))}
-                                  className="text-[11px] font-bold text-slate-800 bg-transparent border-0 focus:ring-0 cursor-pointer py-0 max-w-[160px] truncate"
+                                  className="text-[11px] font-bold text-[#2E1F47] bg-transparent border-0 focus:ring-0 cursor-pointer py-0 max-w-[160px] truncate"
                                 >
                                   {previewList.map((r, idx) => (
                                     <option key={r.id || idx} value={idx}>
@@ -8864,12 +10375,12 @@ export default function AdminPortal({
                                   type="button"
                                   onClick={() => setPreviewRecipientIndex(prev => Math.min(previewList.length - 1, prev + 1))}
                                   disabled={safeIdx >= previewList.length - 1}
-                                  className="px-1.5 py-0.5 hover:bg-slate-100 disabled:opacity-30 rounded text-slate-700 font-bold cursor-pointer"
+                                  className="px-1.5 py-0.5 hover:bg-[#F5F3FF] disabled:opacity-30 rounded text-[#2E1F47] font-bold cursor-pointer"
                                   title="ผู้รับคนถัดไป"
                                 >
                                   ▶
                                 </button>
-                                <span className="text-[10px] text-slate-400 font-mono">
+                                <span className="text-[10px] text-[#64748B] font-mono">
                                   ({safeIdx + 1}/{previewList.length})
                                 </span>
                               </div>
@@ -8878,8 +10389,8 @@ export default function AdminPortal({
                         </div>
 
                         <p className="flex items-start">
-                          <span className="text-slate-400 w-16">เรื่อง:</span>
-                          <strong className="text-slate-900 break-words flex-1">
+                          <span className="text-[#64748B] w-16">เรื่อง:</span>
+                          <strong className="text-[#2E1F47] break-words flex-1">
                             {renderTemplate(
                               campaignSubject, 
                               activePerson, 
@@ -8906,7 +10417,7 @@ export default function AdminPortal({
                   return (
                     <div 
                       ref={mainPreviewScrollRef} 
-                      className={`p-4 sm:p-6 bg-slate-50/60 overflow-y-auto overflow-x-hidden overscroll-contain transition-all duration-300 flex justify-center items-start pb-12 ${
+                      className={`p-4 sm:p-6 bg-[#FAF8F5] overflow-y-auto overflow-x-hidden overscroll-contain transition-all duration-300 flex justify-center items-start pb-12 ${
                         previewExpandedHeight ? 'max-h-none min-h-[500px]' : 'max-h-[75vh] min-h-[460px]'
                       }`}
                     >
@@ -8915,22 +10426,22 @@ export default function AdminPortal({
                           width: previewViewport === 'narrow' ? '320px' : previewViewport === 'mobile' ? '375px' : '100%',
                           maxWidth: previewViewport === 'narrow' ? '320px' : previewViewport === 'mobile' ? '375px' : '600px'
                         }}
-                        className="transition-all duration-200 border border-slate-200 rounded-2xl overflow-x-hidden shadow-sm bg-white shrink-0 h-fit"
+                        className="transition-all duration-200 border border-[#DDD6FE] rounded-2xl overflow-x-hidden shadow-sm bg-white shrink-0 h-fit"
                       >
                         {/* Brand Banner */}
-                        <div className="bg-[#071A4B] text-white p-5 text-center relative border-b-2 border-b-[#F97316] rounded-t-2xl">
-                          <div className="w-11 h-11 rounded-full bg-[#F97316] text-white flex items-center justify-center mx-auto">
+                        <div className="bg-gradient-to-br from-[#F5F3FF] via-white to-[#FFF4EC] text-[#2E1F47] p-5 text-center relative border-b-2 border-b-[#FB923C] rounded-t-2xl">
+                          <div className="w-11 h-11 rounded-full bg-[#EA580C] text-white flex items-center justify-center mx-auto shadow-xs">
                             <Landmark className="h-5 w-5" />
                           </div>
-                          <h4 className="text-[10px] font-mono tracking-[0.2em] text-orange-300 font-bold uppercase mt-2">Bangkok University</h4>
-                          <h3 className="text-sm font-extrabold mt-0.5 tracking-tight">สำนักมาตรฐานคุณภาพการศึกษา</h3>
+                          <h4 className="text-[10px] font-mono tracking-[0.2em] text-[#EA580C] font-bold uppercase mt-2">Bangkok University</h4>
+                          <h3 className="text-sm font-extrabold mt-0.5 tracking-tight text-[#2E1F47]">สำนักมาตรฐานคุณภาพการศึกษา</h3>
                         </div>
 
                         {/* Letter Body */}
                         <div className="p-5 space-y-4">
                           {/* Interactive personalized text rendering with proper Thai wrapping */}
                           <div 
-                            className="text-slate-800 font-medium [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:max-w-full"
+                            className="text-[#2E1F47] font-medium [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:max-w-full"
                             style={{
                               fontSize: emailTextFontSize,
                               textAlign: emailTextAlign,
@@ -8956,23 +10467,23 @@ export default function AdminPortal({
                           <img 
                             src={courses.find(c => c.id === campaignCourseId)?.posterUrl} 
                             alt="โปสเตอร์ประชาสัมพันธ์" 
-                            className="max-w-full h-auto rounded-xl mx-auto shadow-sm border border-[#E2E8F0]"
+                            className="max-w-full h-auto rounded-xl mx-auto shadow-sm border border-[#E9E4F5]"
                           />
                         </div>
                       )}
 
-                      <hr className="border-[#E2E8F0]" />
+                      <hr className="border-[#E9E4F5]" />
                       
                       {/* Target Course Info Card Inside Mail */}
-                      <div className="bg-[#F5F7FA] border border-[#E2E8F0] p-4 rounded-xl space-y-2.5 text-xs text-slate-700">
-                        <p className="font-extrabold text-[#071A4B] border-b border-[#E2E8F0] pb-1.5 flex items-center justify-between">
+                      <div className="bg-[#FAF8F5] border border-[#E9E4F5] p-4 rounded-2xl space-y-2.5 text-xs text-[#4C3575]">
+                        <p className="font-extrabold text-[#2E1F47] border-b border-[#E9E4F5] pb-1.5 flex items-center justify-between">
                           <span>📋 สรุปรายละเอียดกำหนดการสัมมนา:</span>
-                          <span className="text-[9px] bg-orange-50 border border-orange-200 text-[#EA580C] px-2 py-0.5 rounded-full font-extrabold">รอบจองสิทธิ์ด่วน</span>
+                          <span className="text-[9px] bg-[#FFF4EC] border border-[#FED7AA] text-[#EA580C] px-2 py-0.5 rounded-full font-extrabold">รอบจองสิทธิ์ด่วน</span>
                         </p>
                         
                         {courses.find(c => c.id === campaignCourseId) ? (
                           <>
-                            <p className="font-bold text-[#071A4B]">
+                            <p className="font-bold text-[#2E1F47]">
                               หัวข้อ: {courses.find(c => c.id === campaignCourseId)?.title}
                             </p>
                             <p>วิทยากรบรรยาย: 👨‍🏫 <strong>{courses.find(c => c.id === campaignCourseId)?.speaker}</strong></p>
@@ -8988,16 +10499,16 @@ export default function AdminPortal({
                       <div className="text-center pt-2">
                         <button
                           type="button"
-                          className="w-full bg-[#F97316] hover:bg-[#EA580C] text-white font-bold py-2.5 pl-5 pr-3 rounded-full text-xs transition shadow-sm flex items-center justify-center gap-2.5 min-h-[44px] cursor-default"
+                          className="w-full bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold py-2.5 pl-5 pr-3 rounded-full text-xs transition shadow-sm flex items-center justify-center gap-2.5 min-h-[44px] cursor-default"
                         >
                           <span>คลิกที่นี่เพื่อลงทะเบียนจองสิทธิ์เข้าร่วมอบรม</span>
-                          <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                          <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                             <ArrowRight className="h-3.5 w-3.5" />
                           </span>
                         </button>
                       </div>
 
-                      <div className="text-[10px] text-slate-400 text-center leading-normal pt-2 border-t border-[#E2E8F0]">
+                      <div className="text-[10px] text-[#64748B] text-center leading-normal pt-2 border-t border-[#E9E4F5]">
                         จดหมายฉบับนี้ส่งถึงคุณโดยระบบอัตโนมัติภายใต้โครงข่ายความรู้ส่วนกลาง มหาวิทยาลัยกรุงเทพ<br />
                         สำนักมาตรฐานคุณภาพการศึกษา
                       </div>
@@ -9010,26 +10521,26 @@ export default function AdminPortal({
 
               {/* Real-time Dispatch Progress & System Logs */}
               {campaignProgress && (
-                <div className="bg-[#071A4B] text-slate-200 border border-[#0D2566] p-5 rounded-2xl shadow-lg space-y-4 font-mono m-4">
-                  <div className="flex justify-between items-center border-b border-slate-700 pb-2.5">
+                <div className="bg-[#F5F3FF] text-[#2E1F47] border border-[#DDD6FE] p-5 rounded-2xl shadow-sm space-y-4 font-mono m-4">
+                  <div className="flex justify-between items-center border-b border-[#DDD6FE] pb-2.5">
                     <div className="flex items-center gap-2">
-                      <span className="inline-block w-2.5 h-2.5 bg-[#F97316] rounded-full"></span>
-                      <h4 className="text-xs font-bold text-white">ความคืบหน้าการกระจายสิทธิ์ (Invites Transmission)</h4>
+                      <span className="inline-block w-2.5 h-2.5 bg-[#EA580C] rounded-full"></span>
+                      <h4 className="text-xs font-bold text-[#2E1F47]">ความคืบหน้าการกระจายสิทธิ์ (Invites Transmission)</h4>
                     </div>
-                    <span className="text-[10px] bg-[#0D2566] text-slate-300 px-2.5 py-0.5 rounded-full tabular-nums">
+                    <span className="text-[10px] bg-white border border-[#DDD6FE] text-[#5B21B6] px-2.5 py-0.5 rounded-full font-bold tabular-nums">
                       {campaignProgress.sent} / {campaignProgress.total} คน
                     </span>
                   </div>
 
                   {/* Progress bar */}
                   <div className="space-y-1.5">
-                    <div className="flex justify-between text-[11px] text-slate-400 font-bold">
+                    <div className="flex justify-between text-[11px] text-[#4C3575] font-bold">
                       <span>ความคืบหน้าการแจกจ่าย:</span>
                       <span>{Math.round((campaignProgress.sent / campaignProgress.total) * 100)}%</span>
                     </div>
-                    <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden">
+                    <div className="w-full bg-[#EDE9FE] h-2.5 rounded-full overflow-hidden">
                       <div
-                        className="bg-gradient-to-r from-orange-500 to-amber-400 h-full transition-all duration-300"
+                        className="bg-gradient-to-r from-[#7C3AED] to-[#FB923C] h-full transition-all duration-300"
                         style={{ width: `${(campaignProgress.sent / campaignProgress.total) * 100}%` }}
                       ></div>
                     </div>
@@ -9038,20 +10549,20 @@ export default function AdminPortal({
                   {/* Terminal Logger List */}
                   <div className="space-y-1.5">
                     <div className="flex justify-between items-center text-[10px]">
-                      <span className="text-slate-400 font-bold">บันทึกขั้นตอนการส่งข้อมูลอิเล็กทรอนิกส์ (Console log):</span>
+                      <span className="text-[#4C3575] font-bold">บันทึกขั้นตอนการส่งข้อมูลอิเล็กทรอนิกส์ (Console log):</span>
                       <button
                         type="button"
                         onClick={() => setShowCampaignLogs(!showCampaignLogs)}
-                        className="text-orange-400 hover:text-orange-300 underline font-bold cursor-pointer"
+                        className="text-[#EA580C] hover:text-[#C2410C] underline font-bold cursor-pointer"
                       >
                         {showCampaignLogs ? 'ย่อหน้าต่างบันทึก' : 'ขยายขอบเขตบันทึก'}
                       </button>
                     </div>
 
                     {showCampaignLogs && (
-                      <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 text-[10px] text-slate-300 max-h-40 overflow-y-auto space-y-1">
+                      <div className="bg-white p-3 rounded-xl border border-[#DDD6FE] text-[10px] text-[#2E1F47] max-h-40 overflow-y-auto space-y-1">
                         {campaignProgress.logs.length === 0 ? (
-                          <p className="text-slate-500 italic">อยู่ระหว่างจัดส่งสารออกเข้าระบบ...</p>
+                          <p className="text-slate-400 italic">อยู่ระหว่างจัดส่งสารออกเข้าระบบ...</p>
                         ) : (
                           campaignProgress.logs.map((log, lidx) => (
                             <p key={lidx} className="leading-relaxed whitespace-pre-wrap">{log}</p>
@@ -9066,40 +10577,40 @@ export default function AdminPortal({
           </div>
 
           {/* Campaign Dispatch History Logs */}
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-sm mt-6 space-y-4" id="email-history-management-section">
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between border-b border-[#E2E8F0] pb-4 gap-4">
+          <div className="bg-white border border-[#E9E4F5] rounded-3xl p-6 shadow-sm mt-6 space-y-4" id="email-history-management-section">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between border-b border-[#E9E4F5] pb-4 gap-4">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                   <Clock className="h-4.5 w-4.5" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">Dispatch Archive</span>
-                  <h3 className="text-sm font-extrabold text-[#071A4B] tabular-nums">ประวัติการจัดส่งจดหมายเชิญและบันทึกผู้รับ ({filteredCampaignLogs.length} รายการ)</h3>
-                  <p className="text-[11px] text-slate-500">แก้ไข ลบ จัดเก็บ และจัดการข้อมูลประวัติจดหมายเชิญเข้าอบรมทางอิเล็กทรอนิกส์</p>
+                  <h3 className="text-sm font-extrabold text-[#2E1F47] tabular-nums">ประวัติการจัดส่งจดหมายเชิญและบันทึกผู้รับ ({filteredCampaignLogs.length} รายการ)</h3>
+                  <p className="text-[11px] text-[#64748B]">แก้ไข ลบ จัดเก็บ และจัดการข้อมูลประวัติจดหมายเชิญเข้าอบรมทางอิเล็กทรอนิกส์</p>
                 </div>
               </div>
               
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {/* Search Box */}
                 <div className="relative">
-                  <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                  <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-[#7C3AED]/60" />
                   <input
                     type="text"
                     value={campaignSearchQuery || ''}
                     onChange={(e) => setCampaignSearchQuery(e.target.value)}
                     placeholder="ค้นหาตามชื่อหลักสูตร, หัวข้อ..."
-                    className="pl-8 pr-3 py-1.5 bg-[#F5F7FA] border border-[#E2E8F0] rounded-full text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C] w-48 min-h-[34px]"
+                    className="pl-8 pr-3 py-1.5 bg-[#FAF8F5] border border-[#DDD6FE] rounded-full text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] w-48 min-h-[34px]"
                   />
                 </div>
 
                 {/* Filter Tabs */}
-                <div className="bg-[#F5F7FA] border border-[#E2E8F0] p-1 rounded-full flex gap-1">
+                <div className="bg-[#F5F3FF] border border-[#DDD6FE] p-1 rounded-full flex gap-1">
                   <button
                     onClick={() => setCampaignLogFilter('active')}
                     className={`px-3 py-1 text-[10px] font-bold rounded-full transition cursor-pointer tabular-nums ${
                       campaignLogFilter === 'active'
-                        ? 'bg-[#071A4B] text-white'
-                        : 'text-slate-600 hover:text-[#071A4B]'
+                        ? 'bg-[#7C3AED] text-white'
+                        : 'text-[#4C3575] hover:text-[#2E1F47]'
                     }`}
                   >
                     ใช้งานอยู่ ({campaignLogs.filter(l => !l.archived).length})
@@ -9108,8 +10619,8 @@ export default function AdminPortal({
                     onClick={() => setCampaignLogFilter('archived')}
                     className={`px-3 py-1 text-[10px] font-bold rounded-full transition cursor-pointer tabular-nums ${
                       campaignLogFilter === 'archived'
-                        ? 'bg-[#071A4B] text-white'
-                        : 'text-slate-600 hover:text-[#071A4B]'
+                        ? 'bg-[#7C3AED] text-white'
+                        : 'text-[#4C3575] hover:text-[#2E1F47]'
                     }`}
                   >
                     จัดเก็บแล้ว ({campaignLogs.filter(l => l.archived).length})
@@ -9118,8 +10629,8 @@ export default function AdminPortal({
                     onClick={() => setCampaignLogFilter('all')}
                     className={`px-3 py-1 text-[10px] font-bold rounded-full transition cursor-pointer tabular-nums ${
                       campaignLogFilter === 'all'
-                        ? 'bg-[#071A4B] text-white'
-                        : 'text-slate-600 hover:text-[#071A4B]'
+                        ? 'bg-[#7C3AED] text-white'
+                        : 'text-[#4C3575] hover:text-[#2E1F47]'
                     }`}
                   >
                     ทั้งหมด ({campaignLogs.length})
@@ -9147,7 +10658,7 @@ export default function AdminPortal({
                     });
                     setShowAddCampaignModal(true);
                   }}
-                  className="bg-[#F97316] hover:bg-[#EA580C] text-white font-bold px-3.5 py-1.5 rounded-full text-[11px] transition shadow-xs flex items-center gap-1 min-h-[34px] cursor-pointer"
+                  className="bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold px-3.5 py-1.5 rounded-full text-[11px] transition shadow-xs flex items-center gap-1 min-h-[34px] cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>บันทึกส่งแมนนวล</span>
@@ -9156,16 +10667,16 @@ export default function AdminPortal({
             </div>
 
             {filteredCampaignLogs.length === 0 ? (
-              <div className="text-center py-10 text-slate-400 text-xs italic border border-dashed border-[#E2E8F0] rounded-2xl bg-[#F5F7FA]">
+              <div className="text-center py-10 text-[#64748B] text-xs italic border border-dashed border-[#DDD6FE] rounded-2xl bg-[#FAF8F5]">
                 {campaignLogs.length === 0 
                   ? 'ยังไม่มีการบันทึกประวัติการส่งจดหมายอบรมในระบบเลยค่ะ' 
                   : 'ไม่พบประวัติการจัดส่งตามตัวกรองหรือคำค้นหานี้ค่ะ'}
               </div>
             ) : (
-              <div className="overflow-x-auto border border-[#E2E8F0] rounded-2xl bg-white">
+              <div className="overflow-x-auto border border-[#E9E4F5] rounded-2xl bg-white">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="bg-[#F5F7FA] text-[#071A4B] font-bold border-b border-[#E2E8F0]">
+                    <tr className="bg-[#F5F3FF] text-[#2E1F47] font-bold border-b border-[#E9E4F5]">
                       <th className="p-3 font-bold text-[11px]">วันเวลาที่จัดส่ง (Sent At)</th>
                       <th className="p-3 font-bold text-[11px]">หลักสูตรอบรม (Course Activity)</th>
                       <th className="p-3 font-bold text-[11px]">หัวข้ออีเมล (Subject Line)</th>
@@ -9175,7 +10686,7 @@ export default function AdminPortal({
                       <th className="p-3 font-bold text-[11px] text-center">การจัดการ</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]/60 text-slate-700">
+                  <tbody className="divide-y divide-[#E9E4F5] text-[#4C3575]">
                     {filteredCampaignLogs.map((log) => {
                       const successPercent = log.recipientsCount > 0 ? Math.round((log.successCount / log.recipientsCount) * 100) : 0;
                       const formattedDate = new Date(log.sentAt).toLocaleString('th-TH', {
@@ -9193,31 +10704,31 @@ export default function AdminPortal({
 
                       return (
                         <React.Fragment key={log.id}>
-                          <tr className={`hover:bg-[#F5F7FA] transition ${log.archived ? 'opacity-60 bg-slate-50/30' : ''}`}>
-                            <td className="p-3 font-semibold text-slate-600 font-mono whitespace-nowrap tabular-nums">{formattedDate} น.</td>
-                            <td className="p-3 font-bold text-[#071A4B] max-w-xs truncate" title={log.courseTitle}>
+                          <tr className={`hover:bg-[#FAF8F5] transition ${log.archived ? 'opacity-65 bg-[#FAF8F5]/50' : ''}`}>
+                            <td className="p-3 font-semibold text-[#64748B] font-mono whitespace-nowrap tabular-nums">{formattedDate} น.</td>
+                            <td className="p-3 font-bold text-[#2E1F47] max-w-xs truncate" title={log.courseTitle}>
                               {log.courseTitle}
                             </td>
-                            <td className="p-3 text-slate-600 max-w-xs truncate" title={displaySubject}>
+                            <td className="p-3 text-[#64748B] max-w-xs truncate" title={displaySubject}>
                               {displaySubject}
                             </td>
                             <td className="p-3 whitespace-nowrap">
-                              <span className="inline-block bg-[#F5F7FA] border border-[#E2E8F0] text-[#071A4B] px-2.5 py-0.5 rounded-full text-[10px] font-bold">
+                              <span className="inline-block bg-[#F5F3FF] border border-[#DDD6FE] text-[#2E1F47] px-2.5 py-0.5 rounded-full text-[10px] font-bold">
                                 {log.targetDetails}
                               </span>
                             </td>
                             <td className="p-3">
                               <div className="flex flex-col items-center gap-1 tabular-nums">
-                                <span className="font-extrabold text-[#071A4B] text-[11px]">
+                                <span className="font-extrabold text-[#2E1F47] text-[11px]">
                                   {log.successCount} / {log.recipientsCount} สำเร็จ
                                 </span>
-                                <div className="w-20 bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                                <div className="w-20 bg-[#EDE9FE] h-1.5 rounded-full overflow-hidden">
                                   <div
-                                    className={`h-full ${successPercent === 100 ? 'bg-emerald-500' : 'bg-[#F97316]'}`}
+                                    className={`h-full ${successPercent === 100 ? 'bg-emerald-500' : 'bg-[#FB923C]'}`}
                                     style={{ width: `${successPercent}%` }}
                                   ></div>
                                 </div>
-                                <span className="text-[9px] text-slate-400">({successPercent}%)</span>
+                                <span className="text-[9px] text-[#64748B]">({successPercent}%)</span>
                                 {log.successCount < log.recipientsCount && (
                                   <span className="text-[9px] font-bold text-rose-600 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full whitespace-nowrap">
                                     ⚠️ ไม่สำเร็จ {log.recipientsCount - log.successCount} คน
@@ -9227,7 +10738,7 @@ export default function AdminPortal({
                             </td>
                             <td className="p-3 text-center whitespace-nowrap">
                               {log.archived ? (
-                                <span className="px-2.5 py-0.5 text-[9px] font-bold bg-slate-100 text-slate-600 border border-[#E2E8F0] rounded-full">
+                                <span className="px-2.5 py-0.5 text-[9px] font-bold bg-[#F5F3FF] text-[#4C3575] border border-[#DDD6FE] rounded-full">
                                   📁 จัดเก็บแล้ว
                                 </span>
                               ) : (
@@ -9254,7 +10765,7 @@ export default function AdminPortal({
                                   type="button"
                                   title="ดึงรายชื่อกลุ่มนี้สำหรับการส่งครั้งต่อไป"
                                   onClick={() => handleReuseCampaignTargetGroup(log)}
-                                  className="px-2.5 py-1 text-[10px] font-bold text-[#EA580C] bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-full transition duration-150 flex items-center gap-1 cursor-pointer"
+                                  className="px-2.5 py-1 text-[10px] font-bold text-[#EA580C] bg-[#FFF4EC] hover:bg-[#FFEDD5] border border-[#FED7AA] rounded-full transition duration-150 flex items-center gap-1 cursor-pointer"
                                 >
                                   <Users className="h-3 w-3 text-[#EA580C]" />
                                   <span>ดึงกลุ่มนี้</span>
@@ -9266,8 +10777,8 @@ export default function AdminPortal({
                                   onClick={() => setSelectedCampaignLogIdForDetails(isExpanded ? null : log.id)}
                                   className={`px-2.5 py-1 text-[10px] font-bold rounded-full border transition cursor-pointer ${
                                     isExpanded 
-                                      ? 'bg-[#071A4B] text-white border-[#071A4B]' 
-                                      : 'text-[#071A4B] bg-white border-[#E2E8F0] hover:border-[#071A4B]'
+                                      ? 'bg-[#7C3AED] text-white border-[#7C3AED]' 
+                                      : 'text-[#2E1F47] bg-white border-[#DDD6FE] hover:border-[#7C3AED]'
                                   }`}
                                 >
                                   {isExpanded ? 'ย่อบันทึก' : 'ดูบันทึก'}
@@ -9277,7 +10788,7 @@ export default function AdminPortal({
                                   type="button"
                                   title="แก้ไขประวัติ"
                                   onClick={() => handleStartEditCampaignLog(log)}
-                                  className="p-1.5 text-[10px] text-[#071A4B] bg-white hover:bg-slate-50 rounded-full border border-[#E2E8F0] transition cursor-pointer"
+                                  className="p-1.5 text-[10px] text-[#5B21B6] bg-white hover:bg-[#F5F3FF] rounded-full border border-[#DDD6FE] transition cursor-pointer"
                                 >
                                   <Edit className="h-3 w-3" />
                                 </button>
@@ -9286,7 +10797,7 @@ export default function AdminPortal({
                                   type="button"
                                   title={log.archived ? 'เลิกจัดเก็บ' : 'จัดเก็บ'}
                                   onClick={() => handleToggleArchiveCampaignLog(log)}
-                                  className="p-1.5 text-[10px] text-slate-600 bg-white hover:bg-slate-100 rounded-full border border-[#E2E8F0] transition cursor-pointer"
+                                  className="p-1.5 text-[10px] text-[#4C3575] bg-white hover:bg-[#F5F3FF] rounded-full border border-[#DDD6FE] transition cursor-pointer"
                                 >
                                   <Archive className="h-3 w-3" />
                                 </button>
@@ -9304,9 +10815,9 @@ export default function AdminPortal({
                           </tr>
                           {isExpanded && (
                             <tr>
-                              <td colSpan={7} className="bg-[#F5F7FA] p-4 border-t border-b border-[#E2E8F0]">
-                                <div className="space-y-3 font-mono text-[10px] text-slate-700">
-                                  <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-white p-3.5 rounded-2xl border border-[#E2E8F0] gap-3">
+                              <td colSpan={7} className="bg-[#FAF8F5] p-4 border-t border-b border-[#E9E4F5]">
+                                <div className="space-y-3 font-mono text-[10px] text-[#2E1F47]">
+                                  <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-white p-3.5 rounded-2xl border border-[#E9E4F5] gap-3">
                                     <div>
                                       <p>👨‍💻 <strong>ผู้ดำเนินการส่ง:</strong> {log.sentBy}</p>
                                       <p className="mt-1 tabular-nums">
@@ -9331,7 +10842,7 @@ export default function AdminPortal({
                                           e.stopPropagation();
                                           handleReuseCampaignTargetGroup(log);
                                         }}
-                                        className="w-full md:w-auto px-4 py-2 bg-[#F97316] hover:bg-[#EA580C] text-white font-bold text-xs rounded-full shadow-sm transition duration-150 flex items-center justify-center gap-1.5 cursor-pointer shrink-0 tabular-nums"
+                                        className="w-full md:w-auto px-4 py-2 bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold text-xs rounded-full shadow-sm transition duration-150 flex items-center justify-center gap-1.5 cursor-pointer shrink-0 tabular-nums"
                                         title="คลิกเพื่อนำกลุ่มเป้าหมายนี้ไปตั้งค่าส่งจดหมายเชิญในฟอร์มด้านบน"
                                       >
                                         <Users className="h-4 w-4" />
@@ -9361,14 +10872,14 @@ export default function AdminPortal({
                                         {failedList.map((f, fidx) => (
                                           <div key={f.id || fidx} className="bg-white p-2.5 rounded-xl border border-rose-200 flex flex-col justify-between text-[11px]">
                                             <div>
-                                              <div className="font-bold text-[#071A4B] flex items-center justify-between">
+                                              <div className="font-bold text-[#2E1F47] flex items-center justify-between">
                                                 <span className="truncate pr-1">{f.name}</span>
                                                 <span className="text-[9px] text-rose-600 font-bold shrink-0">{f.reason || 'ส่งไม่สำเร็จ'}</span>
                                               </div>
-                                              <div className="text-[10px] text-slate-500 mt-0.5 truncate">{f.department || 'ไม่ระบุสังกัด'}</div>
+                                              <div className="text-[10px] text-[#64748B] mt-0.5 truncate">{f.department || 'ไม่ระบุสังกัด'}</div>
                                               <div className="text-[10px] mt-1 font-mono">
                                                 {f.email ? (
-                                                  <span className="text-slate-600 truncate block">{f.email}</span>
+                                                  <span className="text-[#4C3575] truncate block">{f.email}</span>
                                                 ) : (
                                                   <span className="text-rose-600 font-bold">⚠️ ไม่มีที่อยู่อีเมลในระบบ</span>
                                                 )}
@@ -9379,7 +10890,7 @@ export default function AdminPortal({
                                               onClick={() => {
                                                 setEditingQuickEmailPersonnel({ id: f.id, name: f.name, email: f.email || '', department: f.department });
                                               }}
-                                              className="mt-2 text-[10px] text-[#071A4B] hover:text-white hover:bg-[#071A4B] bg-[#F5F7FA] py-1 px-2 rounded-full font-semibold text-center border border-[#E2E8F0] transition cursor-pointer"
+                                              className="mt-2 text-[10px] text-[#5B21B6] hover:text-white hover:bg-[#7C3AED] bg-[#F5F3FF] py-1 px-2 rounded-full font-semibold text-center border border-[#DDD6FE] transition cursor-pointer"
                                             >
                                               ✏️ {f.email ? 'แก้ไขอีเมล' : 'กรอกอีเมลให้ท่านนี้'}
                                             </button>
@@ -9389,14 +10900,14 @@ export default function AdminPortal({
                                     </div>
                                   )}
 
-                                  <div className="bg-[#071A4B] p-3 rounded-xl text-slate-300 max-h-48 overflow-y-auto space-y-1 scrollbar-thin">
-                                    <h4 className="text-orange-400 font-bold text-[11px] mb-1.5 pb-1 border-b border-slate-700">รายละเอียดสถานะส่งเมลเชิญรายบุคคล:</h4>
+                                  <div className="bg-[#F5F3FF] border border-[#DDD6FE] p-3.5 rounded-2xl text-[#2E1F47] max-h-48 overflow-y-auto space-y-1 scrollbar-thin">
+                                    <h4 className="text-[#EA580C] font-bold text-[11px] mb-1.5 pb-1 border-b border-[#DDD6FE]">รายละเอียดสถานะส่งเมลเชิญรายบุคคล:</h4>
                                     {log.logs && log.logs.length > 0 ? (
                                       log.logs.map((logLine, lidx) => (
                                         <p key={lidx} className="leading-relaxed whitespace-pre-wrap">{logLine}</p>
                                       ))
                                     ) : (
-                                      <p className="text-slate-500 italic">ไม่มีบันทึกรายละเอียดประวัติ</p>
+                                      <p className="text-[#64748B] italic">ไม่มีบันทึกรายละเอียดประวัติ</p>
                                     )}
                                   </div>
                                 </div>
@@ -9416,47 +10927,47 @@ export default function AdminPortal({
         /* EVALUATIONS TAB (ผลการประเมินและการจัดการแบบสำรวจ) */
         <div className="space-y-6" id="evaluations-tab-content">
           {/* Inner tab navigation */}
-          <div className="bg-white border border-[#E2E8F0] p-1.5 rounded-full inline-flex gap-1 shadow-xs">
+          <div className="bg-white border border-[#E9E4F5] p-1.5 rounded-full inline-flex gap-1 shadow-xs">
             <button
               onClick={() => setEvaluationSubTab('report')}
               className={`px-5 py-2 rounded-full text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                 evaluationSubTab === 'report'
-                  ? 'bg-[#071A4B] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-[#071A4B]'
+                  ? 'bg-[#7C3AED] text-white shadow-xs'
+                  : 'text-[#4C3575] hover:text-[#2E1F47]'
               }`}
             >
-              <Award className={`h-4 w-4 ${evaluationSubTab === 'report' ? 'text-[#F97316]' : 'text-slate-400'}`} />
+              <Award className={`h-4 w-4 ${evaluationSubTab === 'report' ? 'text-orange-200' : 'text-[#7C3AED]/60'}`} />
               <span>ผลประเมินและการวิเคราะห์ (Report & Analysis)</span>
             </button>
             <button
               onClick={() => setEvaluationSubTab('manage')}
               className={`px-5 py-2 rounded-full text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                 evaluationSubTab === 'manage'
-                  ? 'bg-[#071A4B] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-[#071A4B]'
+                  ? 'bg-[#7C3AED] text-white shadow-xs'
+                  : 'text-[#4C3575] hover:text-[#2E1F47]'
               }`}
             >
-              <Settings className={`h-4 w-4 ${evaluationSubTab === 'manage' ? 'text-[#F97316]' : 'text-slate-400'}`} />
+              <Settings className={`h-4 w-4 ${evaluationSubTab === 'manage' ? 'text-orange-200' : 'text-[#7C3AED]/60'}`} />
               <span>จัดการข้อคำถามแบบประเมิน (Manage Questions)</span>
             </button>
           </div>
 
           {evaluationSubTab === 'manage' ? (
-            <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] rounded-2xl p-6 shadow-sm space-y-8 animate-in fade-in duration-200">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+            <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] rounded-3xl p-6 shadow-sm space-y-8 animate-in fade-in duration-200">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#E9E4F5] pb-4">
                 <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                     <Sparkles className="h-4.5 w-4.5" />
                   </div>
                   <div>
                     <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-2">
-                      <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                      <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                       Survey Architect
                     </span>
-                    <h3 className="text-base font-extrabold text-[#071A4B] mt-0.5">
-                      ตั้งค่าแบบสอบถามความพึงพอใจ<span className="text-[#F97316]">ส่วนบุคคล</span>
+                    <h3 className="text-base font-extrabold text-[#2E1F47] mt-0.5">
+                      ตั้งค่าแบบสอบถามความพึงพอใจ<span className="text-[#EA580C]">ส่วนบุคคล</span>
                     </h3>
-                    <p className="text-xs text-slate-500 mt-1">
+                    <p className="text-xs text-[#64748B] mt-1">
                       กำหนดและจัดสรรโครงสร้างแบบประเมินผู้เข้าอบรม สามารถเพิ่ม ลบ และเรียงข้อคำถามได้แบบเรียลไทม์
                     </p>
                   </div>
@@ -9473,14 +10984,14 @@ export default function AdminPortal({
                         }
                       );
                     }}
-                    className="px-4 py-2 border border-[#E2E8F0] bg-white text-[#071A4B] hover:border-[#071A4B] hover:bg-slate-50 font-bold rounded-full text-xs transition relative min-h-[38px] cursor-pointer"
+                    className="px-4 py-2 border border-[#DDD6FE] bg-white text-[#2E1F47] hover:border-[#7C3AED] hover:bg-[#F5F3FF] font-bold rounded-full text-xs transition relative min-h-[38px] cursor-pointer"
                   >
                     คืนค่าเริ่มต้นดั้งเดิม
                   </button>
                   <button
                     onClick={() => handleSaveEvaluationConfig(evaluationConfig)}
                     disabled={savingEvalConfig}
-                    className="px-5 py-2 bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-50 text-white font-bold rounded-full text-xs transition shadow-sm flex items-center gap-1.5 min-h-[38px] cursor-pointer"
+                    className="px-5 py-2 bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-50 text-white font-bold rounded-full text-xs transition shadow-sm flex items-center gap-1.5 min-h-[38px] cursor-pointer"
                   >
                     {savingEvalConfig ? (
                       <span>กำลังบันทึกโครงสร้าง...</span>
@@ -9502,12 +11013,12 @@ export default function AdminPortal({
               )}
 
               {/* Select Target Course to Edit */}
-              <div className="bg-orange-50/40 border border-orange-200/80 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="bg-[#FFF4EC] border border-[#FED7AA] p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold text-[#EA580C] block uppercase tracking-wider">
                     เป้าหมายการตั้งค่า (Configuration Target)
                   </label>
-                  <span className="text-xs font-extrabold text-[#071A4B]">
+                  <span className="text-xs font-extrabold text-[#2E1F47]">
                     เลือกการอบรมที่คุณต้องการออกแบบคำถามประเมินเฉพาะตัว
                   </span>
                 </div>
@@ -9515,7 +11026,7 @@ export default function AdminPortal({
                   <select
                     value={evalTargetCourseId}
                     onChange={(e) => setEvalTargetCourseId(e.target.value)}
-                    className="w-full text-xs font-bold text-[#071A4B] bg-white border border-[#E2E8F0] rounded-xl p-2.5 focus:border-[#EA580C] focus:outline-none transition cursor-pointer"
+                    className="w-full text-xs font-bold text-[#2E1F47] bg-white border border-[#DDD6FE] rounded-xl p-2.5 focus:border-[#7C3AED] focus:outline-none transition cursor-pointer"
                   >
                     <option value="global">📣 แบบประเมินมาตรฐานกลาง (ใช้กับทุกหลักสูตรทั่วไป)</option>
                     {courses.map(c => (
@@ -9532,11 +11043,11 @@ export default function AdminPortal({
                 const hasCustom = !!targetCourse?.customEvaluationConfig;
                 if (!hasCustom) {
                   return (
-                    <div className="bg-[#F5F7FA] border border-[#E2E8F0] p-4 rounded-2xl text-xs text-[#071A4B] flex items-start gap-2.5 animate-fadeIn">
+                    <div className="bg-[#FAF8F5] border border-[#E9E4F5] p-4 rounded-2xl text-xs text-[#2E1F47] flex items-start gap-2.5 animate-fadeIn">
                       <Info className="h-4 w-4 text-[#EA580C] mt-0.5 shrink-0" />
                       <div>
                         <strong className="block font-bold">💡 หลักสูตรนี้กำลังใช้คำถามมาตรฐานกลาง (ไม่มีแบบประเมินเฉพาะตัว):</strong>
-                        <p className="mt-0.5 text-slate-600">คุณสามารถปรับแต่ง แก้ไข หรือเพิ่ม/ลบ คำถามด้านล่างนี้ได้เลยค่ะ เมื่อคุณกด <strong>"บันทึกแบบประเมิน"</strong> ระบบจะคัดลอกจากคำถามมาตรฐานกลางและบันทึกเป็นแบบประเมินเฉพาะตัวของหลักสูตรนี้ให้โดยอัตโนมัติ (ไม่กระทบหลักสูตรอื่น)</p>
+                        <p className="mt-0.5 text-[#4C3575]">คุณสามารถปรับแต่ง แก้ไข หรือเพิ่ม/ลบ คำถามด้านล่างนี้ได้เลยค่ะ เมื่อคุณกด <strong>"บันทึกแบบประเมิน"</strong> ระบบจะคัดลอกจากคำถามมาตรฐานกลางและบันทึกเป็นแบบประเมินเฉพาะตัวของหลักสูตรนี้ให้โดยอัตโนมัติ (ไม่กระทบหลักสูตรอื่น)</p>
                       </div>
                     </div>
                   );
@@ -9555,19 +11066,19 @@ export default function AdminPortal({
 
               {/* PART 1 */}
               <div className="space-y-4">
-                <div className="border-b border-[#E2E8F0] pb-2">
-                  <span className="text-[10px] bg-[#071A4B] text-white px-2.5 py-0.5 rounded-full font-bold font-sans">PART 1</span>
-                  <h4 className="text-sm font-extrabold text-[#071A4B] mt-1">ส่วนที่ 1: ข้อมูลทั่วไป (สังกัดของผู้เข้าอบรม)</h4>
-                  <p className="text-xs text-slate-500">กำหนดรายชื่อของคณะหรือสถาบันที่เปิดให้ผู้ประเมินคลิกเลือกสังกัด</p>
+                <div className="border-b border-[#E9E4F5] pb-2">
+                  <span className="text-[10px] bg-[#7C3AED] text-white px-2.5 py-0.5 rounded-full font-bold font-sans">PART 1</span>
+                  <h4 className="text-sm font-extrabold text-[#2E1F47] mt-1">ส่วนที่ 1: ข้อมูลทั่วไป (สังกัดของผู้เข้าอบรม)</h4>
+                  <p className="text-xs text-[#64748B]">กำหนดรายชื่อของคณะหรือสถาบันที่เปิดให้ผู้ประเมินคลิกเลือกสังกัด</p>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-[#F5F7FA] p-4 rounded-2xl border border-[#E2E8F0]">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-[#FAF8F5] p-4 rounded-2xl border border-[#E9E4F5]">
                   <div className="space-y-3">
-                    <label className="text-xs font-extrabold text-[#071A4B] block tabular-nums">รายชื่อคณะ/หน่วยงานปัจจุบัน ({evaluationConfig.part1Affiliations.length} สังกัด)</label>
-                    <div className="space-y-1.5 max-h-[250px] overflow-y-auto pr-1 bg-white border border-[#E2E8F0] rounded-xl p-3">
+                    <label className="text-xs font-extrabold text-[#2E1F47] block tabular-nums">รายชื่อคณะ/หน่วยงานปัจจุบัน ({evaluationConfig.part1Affiliations.length} สังกัด)</label>
+                    <div className="space-y-1.5 max-h-[250px] overflow-y-auto pr-1 bg-white border border-[#E9E4F5] rounded-xl p-3">
                       {evaluationConfig.part1Affiliations.map((aff, idx) => (
-                        <div key={idx} className="flex items-center gap-2 border-b border-slate-100 last:border-0 pb-1.5 last:pb-0">
-                          <span className="text-[10px] text-slate-400 font-mono font-bold w-5 tabular-nums">{idx + 1}.</span>
+                        <div key={idx} className="flex items-center gap-2 border-b border-[#E9E4F5]/60 last:border-0 pb-1.5 last:pb-0">
+                          <span className="text-[10px] text-[#64748B] font-mono font-bold w-5 tabular-nums">{idx + 1}.</span>
                           <input
                             type="text"
                             value={aff}
@@ -9576,7 +11087,7 @@ export default function AdminPortal({
                               updated[idx] = e.target.value;
                               setEvaluationConfig({ ...evaluationConfig, part1Affiliations: updated });
                             }}
-                            className="bg-transparent text-xs font-bold text-[#071A4B] focus:outline-none focus:bg-[#F5F7FA] px-1.5 py-1 rounded-lg flex-1 border border-transparent focus:border-[#E2E8F0]"
+                            className="bg-transparent text-xs font-bold text-[#2E1F47] focus:outline-none focus:bg-[#FAF8F5] px-1.5 py-1 rounded-lg flex-1 border border-transparent focus:border-[#DDD6FE]"
                           />
                           <button
                             onClick={() => {
@@ -9597,7 +11108,7 @@ export default function AdminPortal({
                         type="text"
                         placeholder="พิมพ์สังกัดใหม่ (เช่น คณะอักษรศาสตร์)..."
                         id="new-aff-inner"
-                        className="bg-white border border-[#E2E8F0] px-3 py-2 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C] flex-1 min-h-[36px]"
+                        className="bg-white border border-[#DDD6FE] px-3 py-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] flex-1 min-h-[36px]"
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             const val = (e.target as HTMLInputElement).value.trim();
@@ -9623,7 +11134,7 @@ export default function AdminPortal({
                             el.value = '';
                           }
                         }}
-                        className="py-2 bg-[#071A4B] hover:bg-[#0D2566] text-white rounded-full text-xs font-bold px-4 cursor-pointer min-h-[36px] transition"
+                        className="py-2 bg-[#7C3AED] hover:bg-[#6D28D9] text-white rounded-full text-xs font-bold px-4 cursor-pointer min-h-[36px] transition"
                       >
                         เพิ่มสังกัด
                       </button>
@@ -9631,8 +11142,8 @@ export default function AdminPortal({
                   </div>
 
                   <div className="space-y-4 flex flex-col justify-between">
-                    <div className="bg-white p-4 rounded-xl border border-[#E2E8F0] space-y-3">
-                      <h5 className="text-xs font-extrabold text-[#071A4B]">ตัวชี้วัดเสริมสังกัด อื่นๆ</h5>
+                    <div className="bg-white p-4 rounded-xl border border-[#E9E4F5] space-y-3">
+                      <h5 className="text-xs font-extrabold text-[#2E1F47]">ตัวชี้วัดเสริมสังกัด อื่นๆ</h5>
                       <div className="flex items-center gap-3">
                         <button
                           onClick={() => setEvaluationConfig({
@@ -9648,13 +11159,13 @@ export default function AdminPortal({
                           )}
                         </button>
                         <div>
-                          <span className="text-xs font-extrabold text-[#071A4B] block">เปิดช่องกรอกสังกัด "อื่นๆ (ระบุเพิ่มเติม)"</span>
-                          <span className="text-[10px] text-slate-500">อนุญาตให้ผู้ประเมินคลิกเลือก 'อื่นๆ โปรดระบุ' ได้</span>
+                          <span className="text-xs font-extrabold text-[#2E1F47] block">เปิดช่องกรอกสังกัด "อื่นๆ (ระบุเพิ่มเติม)"</span>
+                          <span className="text-[10px] text-[#64748B]">อนุญาตให้ผู้ประเมินคลิกเลือก 'อื่นๆ โปรดระบุ' ได้</span>
                         </div>
                       </div>
                     </div>
 
-                    <div className="border border-dashed border-[#E2E8F0] rounded-xl p-4 text-[11px] text-slate-500 leading-relaxed bg-white">
+                    <div className="border border-dashed border-[#DDD6FE] rounded-xl p-4 text-[11px] text-[#4C3575] leading-relaxed bg-white">
                       💡 สังกัดหน่วยงานของบุคลากรจะเอื้อประโยชน์ให้สถาบันสามารถประมวลผลความใส่ใจรายสังกัดได้อย่างง่ายดายค่ะ
                     </div>
                   </div>
@@ -9662,28 +11173,28 @@ export default function AdminPortal({
               </div>
 
               {/* PART 2 */}
-              <div className="space-y-4 pt-4 border-t border-[#E2E8F0]">
-                <div className="border-b border-[#E2E8F0] pb-2">
-                  <span className="text-[10px] bg-[#071A4B] text-white px-2.5 py-0.5 rounded-full font-bold font-sans">PART 2</span>
-                  <h4 className="text-sm font-extrabold text-[#071A4B] mt-1">ส่วนที่ 2: ความเข้าใจในเนื้อหาการสอนก่อนและหลังจากสัมมนา</h4>
-                  <p className="text-xs text-slate-500">ปรับแต่งข้อคําถามสเกลคะแนนความพึงพอใจด้านระดับความก้าวหน้าและการยกระดับวิชาการ</p>
+              <div className="space-y-4 pt-4 border-t border-[#E9E4F5]">
+                <div className="border-b border-[#E9E4F5] pb-2">
+                  <span className="text-[10px] bg-[#7C3AED] text-white px-2.5 py-0.5 rounded-full font-bold font-sans">PART 2</span>
+                  <h4 className="text-sm font-extrabold text-[#2E1F47] mt-1">ส่วนที่ 2: ความเข้าใจในเนื้อหาการสอนก่อนและหลังจากสัมมนา</h4>
+                  <p className="text-xs text-[#64748B]">ปรับแต่งข้อคําถามสเกลคะแนนความพึงพอใจด้านระดับความก้าวหน้าและการยกระดับวิชาการ</p>
                 </div>
 
-                <div className="space-y-3 bg-[#F5F7FA] p-4 rounded-2xl border border-[#E2E8F0]">
+                <div className="space-y-3 bg-[#FAF8F5] p-4 rounded-2xl border border-[#E9E4F5]">
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 block">🔴 คำถามก่อนเข้ารับการอบรม (Before Training Label)</label>
+                    <label className="text-[10px] font-bold text-[#4C3575] block">🔴 คำถามก่อนเข้ารับการอบรม (Before Training Label)</label>
                     <input
                       type="text"
-                      className="w-full bg-white border border-[#E2E8F0] p-3 rounded-xl text-xs font-bold text-[#071A4B] focus:outline-none focus:border-[#EA580C] min-h-[38px]"
+                      className="w-full bg-white border border-[#DDD6FE] p-3 rounded-xl text-xs font-bold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                       value={evaluationConfig.part2BeforeLabel}
                       onChange={(e) => setEvaluationConfig({ ...evaluationConfig, part2BeforeLabel: e.target.value })}
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 block">🟢 คำถามหลังเสร็จสิ้นการอบรม (After Training Label)</label>
+                    <label className="text-[10px] font-bold text-[#4C3575] block">🟢 คำถามหลังเสร็จสิ้นการอบรม (After Training Label)</label>
                     <input
                       type="text"
-                      className="w-full bg-white border border-[#E2E8F0] p-3 rounded-xl text-xs font-bold text-[#071A4B] focus:outline-none focus:border-[#EA580C] min-h-[38px]"
+                      className="w-full bg-white border border-[#DDD6FE] p-3 rounded-xl text-xs font-bold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                       value={evaluationConfig.part2AfterLabel}
                       onChange={(e) => setEvaluationConfig({ ...evaluationConfig, part2AfterLabel: e.target.value })}
                     />
@@ -9692,12 +11203,12 @@ export default function AdminPortal({
               </div>
 
               {/* PART 3 */}
-              <div className="space-y-4 pt-4 border-t border-[#E2E8F0]">
-                <div className="border-b border-[#E2E8F0] pb-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-4 pt-4 border-t border-[#E9E4F5]">
+                <div className="border-b border-[#E9E4F5] pb-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <span className="text-[10px] bg-[#071A4B] text-white px-2.5 py-0.5 rounded-full font-bold font-sans">PART 3</span>
-                    <h4 className="text-sm font-extrabold text-[#071A4B] mt-1">ส่วนที่ 3: ระดับความพึงพอใจและการประเมินจัดการโครงการ</h4>
-                    <p className="text-xs text-slate-500">แก้ไขสาระ เพิ่ม ลบ ฟอร์มสเกลวัดตั้งแต่ระดับ (1-5 ดาว) จนถึงการพิมพ์คำแนะนำอิสระ</p>
+                    <span className="text-[10px] bg-[#7C3AED] text-white px-2.5 py-0.5 rounded-full font-bold font-sans">PART 3</span>
+                    <h4 className="text-sm font-extrabold text-[#2E1F47] mt-1">ส่วนที่ 3: ระดับความพึงพอใจและการประเมินจัดการโครงการ</h4>
+                    <p className="text-xs text-[#64748B]">แก้ไขสาระ เพิ่ม ลบ ฟอร์มสเกลวัดตั้งแต่ระดับ (1-5 ดาว) จนถึงการพิมพ์คำแนะนำอิสระ</p>
                   </div>
                   <button
                     onClick={() => {
@@ -9713,7 +11224,7 @@ export default function AdminPortal({
                         part3Questions: [...evaluationConfig.part3Questions, newQ]
                       });
                     }}
-                    className="self-start sm:self-center px-4 py-2 bg-[#F97316] hover:bg-[#EA580C] text-white font-bold rounded-full text-xs shadow-sm flex items-center gap-1.5 min-h-[36px] cursor-pointer transition"
+                    className="self-start sm:self-center px-4 py-2 bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold rounded-full text-xs shadow-sm flex items-center gap-1.5 min-h-[36px] cursor-pointer transition"
                   >
                     <Plus className="h-4 w-4" />
                     <span>เพิ่มข้อคำถามอบรม</span>
@@ -9722,9 +11233,9 @@ export default function AdminPortal({
 
                 <div className="space-y-3">
                   {evaluationConfig.part3Questions.map((q, idx) => (
-                    <div key={q.id} className="bg-[#F5F7FA] border border-[#E2E8F0] rounded-2xl p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                    <div key={q.id} className="bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                       <div className="flex items-center gap-2.5 w-full md:w-auto flex-1">
-                        <span className="text-xs font-extrabold text-[#071A4B] font-mono bg-white h-7 w-7 rounded-full border border-[#E2E8F0] flex items-center justify-center tabular-nums">
+                        <span className="text-xs font-extrabold text-[#5B21B6] font-mono bg-white h-7 w-7 rounded-full border border-[#DDD6FE] flex items-center justify-center tabular-nums">
                           {idx + 1}
                         </span>
                         <input
@@ -9735,13 +11246,13 @@ export default function AdminPortal({
                             updated[idx] = { ...q, text: e.target.value };
                             setEvaluationConfig({ ...evaluationConfig, part3Questions: updated });
                           }}
-                          className="bg-white border border-[#E2E8F0] px-3 py-2 rounded-xl text-xs font-bold text-[#071A4B] focus:outline-none focus:border-[#EA580C] flex-1 min-h-[36px]"
+                          className="bg-white border border-[#DDD6FE] px-3 py-2 rounded-xl text-xs font-bold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] flex-1 min-h-[36px]"
                         />
                       </div>
 
                       <div className="flex items-center gap-3 w-full md:w-auto font-sans">
                         <div className="space-y-0.5">
-                          <label className="text-[9px] font-bold text-slate-400 block tracking-normal">ประเภท</label>
+                          <label className="text-[9px] font-bold text-[#64748B] block tracking-normal">ประเภท</label>
                           <select
                             value={q.type}
                             onChange={(e) => {
@@ -9749,7 +11260,7 @@ export default function AdminPortal({
                               updated[idx] = { ...q, type: e.target.value as 'rating' | 'text' };
                               setEvaluationConfig({ ...evaluationConfig, part3Questions: updated });
                             }}
-                            className="bg-white border border-[#E2E8F0] px-2.5 py-1 rounded-xl text-[11px] font-bold text-[#071A4B] focus:outline-none cursor-pointer"
+                            className="bg-white border border-[#DDD6FE] px-2.5 py-1 rounded-xl text-[11px] font-bold text-[#2E1F47] focus:outline-none cursor-pointer"
                           >
                             <option value="rating">⭐ 1-5 ดาวประเมิน</option>
                             <option value="text">✏️ พิมพ์ตอบแสดงความเห็น</option>
@@ -9757,7 +11268,7 @@ export default function AdminPortal({
                         </div>
 
                         <div className="space-y-0.5">
-                          <label className="text-[9px] font-bold text-slate-400 block text-center">ต้องกรอก</label>
+                          <label className="text-[9px] font-bold text-[#64748B] block text-center">ต้องกรอก</label>
                           <button
                             onClick={() => {
                               const updated = [...evaluationConfig.part3Questions];
@@ -9769,7 +11280,7 @@ export default function AdminPortal({
                             {q.required ? (
                               <span className="inline-flex px-2.5 py-0.5 bg-rose-50 text-rose-700 text-[10px] font-bold rounded-full border border-rose-200 cursor-pointer">ใช่</span>
                             ) : (
-                              <span className="inline-flex px-2.5 py-0.5 bg-slate-100 text-slate-600 text-[10px] font-bold rounded-full border border-[#E2E8F0] cursor-pointer">ไม่</span>
+                              <span className="inline-flex px-2.5 py-0.5 bg-[#F5F3FF] text-[#4C3575] text-[10px] font-bold rounded-full border border-[#DDD6FE] cursor-pointer">ไม่</span>
                             )}
                           </button>
                         </div>
@@ -9784,7 +11295,7 @@ export default function AdminPortal({
                               updated[idx - 1] = temp;
                               setEvaluationConfig({ ...evaluationConfig, part3Questions: updated });
                             }}
-                            className="p-1 px-2.5 bg-white border border-[#E2E8F0] rounded-full hover:border-[#071A4B] disabled:opacity-30 text-[10px] font-bold cursor-pointer"
+                            className="p-1 px-2.5 bg-white border border-[#DDD6FE] rounded-full hover:border-[#7C3AED] text-[#2E1F47] disabled:opacity-30 text-[10px] font-bold cursor-pointer"
                           >
                             ▲
                           </button>
@@ -9797,7 +11308,7 @@ export default function AdminPortal({
                               updated[idx + 1] = temp;
                               setEvaluationConfig({ ...evaluationConfig, part3Questions: updated });
                             }}
-                            className="p-1 px-2.5 bg-white border border-[#E2E8F0] rounded-full hover:border-[#071A4B] disabled:opacity-30 text-[10px] font-bold cursor-pointer"
+                            className="p-1 px-2.5 bg-white border border-[#DDD6FE] rounded-full hover:border-[#7C3AED] text-[#2E1F47] disabled:opacity-30 text-[10px] font-bold cursor-pointer"
                           >
                             ▼
                           </button>
@@ -9821,23 +11332,23 @@ export default function AdminPortal({
             </div>
           ) : (
             <>
-              <div className="bg-[#071A4B] text-white border border-white/10 border-b-2 border-b-[#F97316] rounded-2xl p-6 shadow-md flex flex-col xl:flex-row justify-between xl:items-center gap-6 animate-in fade-in duration-100">
+              <div className="bg-gradient-to-br from-[#F5F3FF] via-white to-[#FFF4EC] text-[#2E1F47] border border-[#DDD6FE] border-b-2 border-b-[#FB923C] rounded-3xl p-6 shadow-sm flex flex-col xl:flex-row justify-between xl:items-center gap-6 animate-in fade-in duration-100">
                 <div className="flex items-start gap-3.5">
-                  <div className="w-11 h-11 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <div className="w-11 h-11 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0 shadow-sm">
                     <Award className="h-5 w-5" />
                   </div>
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#F97316] flex items-center gap-2">
-                        <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                      <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-2">
+                        <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                         Evaluation Report & Analysis
                       </span>
-                      <span className="bg-[#0D2566] border border-white/15 text-orange-300 text-[10px] font-bold px-2.5 py-0.5 rounded-full tabular-nums">
-                        ผลตอบรับประเมินจริง {registrations.filter(r => r.courseId === selectedCourseId && r.feedback).length} รายการ
+                      <span className="bg-[#EDE9FE] border border-[#DDD6FE] text-[#5B21B6] text-[10px] font-bold px-2.5 py-0.5 rounded-full tabular-nums">
+                        ผลตอบรับประเมินจริง {unifiedEvaluations.filter(r => r.courseId === selectedCourseId && r.feedback).length} รายการ
                       </span>
                     </div>
-                    <h2 className="text-xl md:text-2xl font-extrabold text-white tracking-tight">คลังผลประเมินจาก<span className="text-[#F97316]">การอบรมคณาจารย์</span></h2>
-                    <p className="text-xs text-slate-300 font-medium leading-relaxed">
+                    <h2 className="text-xl md:text-2xl font-extrabold text-[#2E1F47] tracking-tight">คลังผลประเมินจาก<span className="text-[#EA580C]">การอบรมคณาจารย์</span></h2>
+                    <p className="text-xs text-[#4C3575] font-medium leading-relaxed">
                       วิเคราะห์ผลสัมฤทธิ์ คุณภาพการสอน คะแนนแนะนำต่อ และความคิดเห็นข้อเสนอแนะสำหรับหลักสูตรพัฒนาคณาจารย์
                     </p>
                   </div>
@@ -9846,27 +11357,27 @@ export default function AdminPortal({
                 {/* Course Selector Dropdown */}
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-300 block uppercase tracking-wider">เลือกหลักสูตรประเมิน</label>
+                    <label className="text-[10px] font-bold text-[#4C3575] block uppercase tracking-wider">เลือกหลักสูตรประเมิน</label>
                     <select
                       value={selectedCourseId}
                       onChange={(e) => setSelectedCourseId(e.target.value)}
-                      className="bg-[#0D2566] border border-white/15 p-2.5 rounded-xl text-xs font-extrabold focus:outline-none focus:border-[#F97316] min-w-[280px] cursor-pointer text-white"
+                      className="bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs font-extrabold focus:outline-none focus:border-[#7C3AED] min-w-[280px] cursor-pointer text-[#2E1F47]"
                     >
-                      <option value="" className="text-[#071A4B] bg-white">-- กรุณาเลือกหลักสูตรที่ต้องการวิเคราะห์ --</option>
+                      <option value="">-- กรุณาเลือกหลักสูตรที่ต้องการวิเคราะห์ --</option>
                       {courses.filter(c => !c.archived || c.id === selectedCourseId || showArchivedInDropdown).map(c => (
-                        <option key={c.id} value={c.id} className="text-[#071A4B] bg-white">
+                        <option key={c.id} value={c.id}>
                           {c.archived ? '📁 [จัดเก็บแล้ว] ' : ''}{c.title}
                         </option>
                       ))}
                     </select>
                   </div>
 
-                  <label className="flex items-center gap-1.5 text-[10px] font-bold text-white bg-[#0D2566] border border-white/15 px-3.5 py-2.5 rounded-full hover:border-[#F97316] transition cursor-pointer select-none tabular-nums">
+                  <label className="flex items-center gap-1.5 text-[10px] font-bold text-[#2E1F47] bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-full hover:border-[#7C3AED] transition cursor-pointer select-none tabular-nums">
                     <input
                       type="checkbox"
                       checked={showArchivedInDropdown}
                       onChange={(e) => setShowArchivedInDropdown(e.target.checked)}
-                      className="rounded text-[#F97316] focus:ring-[#F97316] h-3.5 w-3.5 cursor-pointer"
+                      className="rounded text-[#7C3AED] focus:ring-[#7C3AED] h-3.5 w-3.5 cursor-pointer"
                     />
                     <span>แสดงหลักสูตรที่จัดเก็บแล้ว ({courses.filter(c => c.archived).length})</span>
                   </label>
@@ -9877,7 +11388,7 @@ export default function AdminPortal({
                       disabled={!selectedCourseId || !courses.some(c => c.id === selectedCourseId)}
                       onClick={() => setShowEvaluationImportModal(true)}
                       title={!selectedCourseId ? 'กรุณาเลือกหลักสูตรก่อนนำเข้าผลประเมิน' : 'นำเข้าผลประเมินจากไฟล์ Excel หรือ CSV'}
-                      className="flex items-center justify-center gap-1.5 px-5 py-2.5 bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold rounded-full text-xs transition shadow-sm cursor-pointer min-h-[38px]"
+                      className="flex items-center justify-center gap-1.5 px-5 py-2.5 bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold rounded-full text-xs transition shadow-sm cursor-pointer min-h-[38px]"
                     >
                       <Upload className="h-3.5 w-3.5" />
                       <span>นำเข้าผลประเมิน (Excel/CSV)</span>
@@ -9886,9 +11397,9 @@ export default function AdminPortal({
                     <button
                       type="button"
                       onClick={handleDownloadEvaluations}
-                      className="flex items-center justify-center gap-1.5 px-5 py-2.5 bg-white hover:bg-slate-100 text-[#071A4B] font-bold rounded-full text-xs transition shadow-sm cursor-pointer min-h-[38px]"
+                      className="flex items-center justify-center gap-1.5 px-5 py-2.5 bg-white hover:bg-[#F5F3FF] border border-[#DDD6FE] hover:border-[#7C3AED] text-[#2E1F47] font-bold rounded-full text-xs transition shadow-xs cursor-pointer min-h-[38px]"
                     >
-                      <Download className="h-3.5 w-3.5 text-[#F97316]" />
+                      <Download className="h-3.5 w-3.5 text-[#EA580C]" />
                       <span>ดึงข้อมูลผลประเมิน (CSV)</span>
                     </button>
                   </div>
@@ -9930,8 +11441,8 @@ export default function AdminPortal({
 
               {/* KPI Analytics Cards */}
               {(() => {
-                const courseRegs = registrations.filter(r => r.courseId === selectedCourseId);
-                const feedList = courseRegs.filter(r => r.feedback);
+                const courseRegs = genuineRegistrations.filter(r => r.courseId === selectedCourseId && isAttendingRegistration(r));
+                const feedList = unifiedEvaluations.filter(r => r.courseId === selectedCourseId && r.feedback);
                 const totalFeeds = feedList.length;
 
                 const avgSat = totalFeeds > 0 
@@ -9950,37 +11461,37 @@ export default function AdminPortal({
 
                 return (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5" id="evaluations-stats-grid">
-                    <div className="bg-[#071A4B] text-white p-5 rounded-2xl shadow-sm border border-white/10 border-b-2 border-b-[#F97316]">
-                      <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider block">ปริมาณส่งแบบประเมิน</span>
+                    <div className="bg-[#F5F3FF] text-[#2E1F47] p-5 rounded-3xl shadow-sm border border-[#DDD6FE] border-b-2 border-b-[#FB923C]">
+                      <span className="text-[10px] font-bold text-[#5B21B6] uppercase tracking-wider block">ปริมาณส่งแบบประเมิน</span>
                       <div className="flex justify-between items-baseline mt-4 tabular-nums">
-                        <span className="text-2xl font-extrabold text-white">{totalFeeds} <span className="text-xs font-semibold text-slate-300">ใบตอบกลับ</span></span>
-                        <span className="text-[10px] font-bold bg-[#0D2566] border border-white/15 text-orange-300 px-2.5 py-0.5 rounded-full">
+                        <span className="text-2xl font-extrabold text-[#2E1F47]">{totalFeeds} <span className="text-xs font-semibold text-[#64748B]">ใบตอบกลับ</span></span>
+                        <span className="text-[10px] font-bold bg-white border border-[#DDD6FE] text-[#5B21B6] px-2.5 py-0.5 rounded-full">
                           เช็คอิน {checkInCount} คน
                         </span>
                       </div>
                     </div>
 
-                    <div className="bg-gradient-to-br from-[#F97316] to-[#EA580C] text-white p-5 rounded-2xl shadow-sm">
-                      <span className="text-[10px] font-bold text-orange-100 uppercase tracking-wider block">ความพึงพอใจเฉลี่ย</span>
+                    <div className="bg-gradient-to-br from-[#FFF4EC] to-[#FFEDD5] border border-[#FED7AA] border-b-2 border-b-[#FB923C] text-[#2E1F47] p-5 rounded-3xl shadow-sm">
+                      <span className="text-[10px] font-bold text-[#9A3412] uppercase tracking-wider block">ความพึงพอใจเฉลี่ย</span>
                       <div className="flex justify-between items-baseline mt-4 tabular-nums">
-                        <span className="text-2xl font-extrabold text-white">★ {avgSat} <span className="text-xs font-semibold text-orange-100">/ 5.0</span></span>
-                        <span className="text-[10px] font-bold text-orange-100">เกณฑ์เฉลี่ย</span>
+                        <span className="text-2xl font-extrabold text-[#EA580C]">★ {avgSat} <span className="text-xs font-semibold text-[#9A3412]">/ 5.0</span></span>
+                        <span className="text-[10px] font-bold text-[#9A3412]">เกณฑ์เฉลี่ย</span>
                       </div>
                     </div>
 
-                    <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] p-5 rounded-2xl shadow-sm">
-                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">ดัชนีแนะนำต่อ</span>
+                    <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] p-5 rounded-3xl shadow-sm">
+                      <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider block">ดัชนีแนะนำต่อ</span>
                       <div className="flex justify-between items-baseline mt-4 tabular-nums">
-                        <span className="text-2xl font-extrabold text-[#071A4B]">❤ {avgRec} <span className="text-xs font-semibold text-slate-400">/ 5.0</span></span>
-                        <span className="text-[10px] font-semibold text-slate-500">Recommendation</span>
+                        <span className="text-2xl font-extrabold text-[#2E1F47]">❤ {avgRec} <span className="text-xs font-semibold text-[#64748B]">/ 5.0</span></span>
+                        <span className="text-[10px] font-semibold text-[#64748B]">Recommendation</span>
                       </div>
                     </div>
 
-                    <div className="bg-[#0D2566] text-white p-5 rounded-2xl shadow-sm border border-white/10">
-                      <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider block">ความร่วมมือส่งประเมิน</span>
+                    <div className="bg-[#EDE9FE] text-[#2E1F47] p-5 rounded-3xl shadow-sm border border-[#DDD6FE]">
+                      <span className="text-[10px] font-bold text-[#5B21B6] uppercase tracking-wider block">ความร่วมมือส่งประเมิน</span>
                       <div className="flex justify-between items-baseline mt-4 tabular-nums">
-                        <span className="text-2xl font-extrabold text-white">{completionRate}%</span>
-                        <span className="text-[10px] font-bold text-emerald-300">Response Rate</span>
+                        <span className="text-2xl font-extrabold text-[#2E1F47]">{completionRate}%</span>
+                        <span className="text-[10px] font-bold text-emerald-700">Response Rate</span>
                       </div>
                     </div>
                   </div>
@@ -9991,7 +11502,7 @@ export default function AdminPortal({
               {(() => {
                 const selectedCourseObj = courses.find(c => c.id === selectedCourseId);
                 const activeEvalCfg = selectedCourseObj?.customEvaluationConfig || globalEvaluationConfig;
-                const feedList = registrations.filter(r => r.courseId === selectedCourseId && r.feedback);
+                const feedList = unifiedEvaluations.filter(r => r.courseId === selectedCourseId && r.feedback);
                 const ratingQuestions = (activeEvalCfg?.part3Questions || []).filter(q => q.type === 'rating');
 
                 const criterionStats = ratingQuestions
@@ -10030,18 +11541,18 @@ export default function AdminPortal({
                 return (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     {/* Criterion Breakdown */}
-                    <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] rounded-2xl shadow-sm p-6 space-y-4">
-                      <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+                    <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] rounded-3xl shadow-sm p-6 space-y-4">
+                      <div className="flex items-center justify-between border-b border-[#E9E4F5] pb-3">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
-                            <Award className="h-4 w-4 text-[#F97316]" />
+                          <div className="w-8 h-8 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
+                            <Award className="h-4 w-4 text-orange-200" />
                           </div>
                           <div>
                             <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-1.5">
-                              <span className="inline-block w-3.5 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                              <span className="inline-block w-3.5 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                               Criteria Breakdown
                             </span>
-                            <h3 className="text-sm font-extrabold text-[#071A4B]">
+                            <h3 className="text-sm font-extrabold text-[#2E1F47]">
                               คะแนนประเมินเฉลี่ยจำแนกรายหัวข้อ
                             </h3>
                           </div>
@@ -10059,16 +11570,16 @@ export default function AdminPortal({
                             return (
                               <div key={stat.id} className="space-y-1.5">
                                 <div className="flex items-center justify-between gap-2 text-xs">
-                                  <span className="font-semibold text-[#071A4B] truncate">
+                                  <span className="font-semibold text-[#2E1F47] truncate">
                                     {idx + 1}. {stat.text}
                                   </span>
                                   <span className="font-extrabold text-[#EA580C] tabular-nums shrink-0">
-                                    ★ {stat.avg?.toFixed(2)} <span className="text-[10px] font-medium text-slate-400">({stat.count})</span>
+                                    ★ {stat.avg?.toFixed(2)} <span className="text-[10px] font-medium text-[#64748B]">({stat.count})</span>
                                   </span>
                                 </div>
-                                <div className="w-full h-2 rounded-full bg-[#F1F5F9] overflow-hidden">
+                                <div className="w-full h-2 rounded-full bg-[#EDE9FE] overflow-hidden">
                                   <div
-                                    className="h-full rounded-full bg-gradient-to-r from-[#071A4B] to-[#F97316] transition-all duration-300"
+                                    className="h-full rounded-full bg-gradient-to-r from-[#7C3AED] to-[#FB923C] transition-all duration-300"
                                     style={{ width: `${pct}%` }}
                                   />
                                 </div>
@@ -10080,18 +11591,18 @@ export default function AdminPortal({
                     </div>
 
                     {/* Qualitative Comments List */}
-                    <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] rounded-2xl shadow-sm p-6 space-y-4">
-                      <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+                    <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] rounded-3xl shadow-sm p-6 space-y-4">
+                      <div className="flex items-center justify-between border-b border-[#E9E4F5] pb-3">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                          <div className="w-8 h-8 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                             <MessageSquare className="h-4 w-4" />
                           </div>
                           <div>
                             <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-1.5">
-                              <span className="inline-block w-3.5 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                              <span className="inline-block w-3.5 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                               Qualitative Feedback
                             </span>
-                            <h3 className="text-sm font-extrabold text-[#071A4B]">
+                            <h3 className="text-sm font-extrabold text-[#2E1F47]">
                               ข้อเสนอแนะและความคิดเห็นเพิ่มเติม ({qualitativeComments.length})
                             </h3>
                           </div>
@@ -10107,14 +11618,14 @@ export default function AdminPortal({
                           {qualitativeComments.map(item => (
                             <div
                               key={item.id}
-                              className="bg-[#F5F7FA] border border-[#E2E8F0] rounded-xl p-3 space-y-1"
+                              className="bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl p-3 space-y-1"
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-xs font-bold text-[#071A4B]">{item.name}</span>
-                                  <span className="text-[10px] text-slate-400">• {item.department}</span>
+                                  <span className="text-xs font-bold text-[#2E1F47]">{item.name}</span>
+                                  <span className="text-[10px] text-[#64748B]">• {item.department}</span>
                                   {item.isImported && (
-                                    <span className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200 text-[#EA580C] text-[10px] font-bold">
+                                    <span className="px-2 py-0.5 rounded-full bg-[#FFF4EC] border border-[#FED7AA] text-[#EA580C] text-[10px] font-bold">
                                       นำเข้า
                                     </span>
                                   )}
@@ -10123,7 +11634,7 @@ export default function AdminPortal({
                                   ★ {item.satisfaction} / 5
                                 </span>
                               </div>
-                              <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                              <p className="text-xs text-[#4C3575] leading-relaxed whitespace-pre-wrap">
                                 {item.comment}
                               </p>
                             </div>
@@ -10136,20 +11647,20 @@ export default function AdminPortal({
               })()}
 
               {/* Evaluations detailed comments */}
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-sm p-6 space-y-4">
-                <div className="flex items-center gap-2.5 border-b border-[#E2E8F0] pb-3">
-                  <div className="w-8 h-8 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+              <div className="bg-white border border-[#E9E4F5] rounded-3xl shadow-sm p-6 space-y-4">
+                <div className="flex items-center gap-2.5 border-b border-[#E9E4F5] pb-3">
+                  <div className="w-8 h-8 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                     <FileSpreadsheet className="h-4 w-4" />
                   </div>
-                  <h3 className="text-sm font-extrabold text-[#071A4B]">
+                  <h3 className="text-sm font-extrabold text-[#2E1F47]">
                     ประวัติผู้ส่งแบบสำรวจความพึงพอใจและคำแนะนำเพิ่มเติม
                   </h3>
                 </div>
 
-                <div className="overflow-x-auto rounded-2xl border border-[#E2E8F0]">
+                <div className="overflow-x-auto rounded-2xl border border-[#E9E4F5]">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="bg-[#F5F7FA] text-[11px] font-bold uppercase text-[#071A4B] border-b border-[#E2E8F0]">
+                      <tr className="bg-[#F5F3FF] text-[11px] font-bold uppercase text-[#2E1F47] border-b border-[#E9E4F5]">
                         <th className="py-3 px-4 text-center w-16">ลำดับ</th>
                         <th className="py-3 px-3 w-32">รหัสบุคลากร</th>
                         <th className="py-3 px-3">ชื่อ-นามสกุล</th>
@@ -10160,9 +11671,9 @@ export default function AdminPortal({
                         <th className="py-3 px-4 text-center w-36">การตอบสนอง</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]/60 text-xs text-slate-700">
+                    <tbody className="divide-y divide-[#E9E4F5] text-xs text-[#4C3575]">
                       {(() => {
-                        const matchedRefs = registrations
+                        const matchedRefs = unifiedEvaluations
                           .filter(r => r.courseId === selectedCourseId && r.feedback)
                           .sort((a, b) => {
                             const timeA = a.registeredAt ? new Date(a.registeredAt).getTime() : 0;
@@ -10184,27 +11695,27 @@ export default function AdminPortal({
                             : (m.feedback?.affiliation || m.department);
                           const isImportedRecord = m.source === 'imported' || m.feedback?.source === 'imported';
                           return (
-                            <tr key={m.id} className="hover:bg-[#F5F7FA]">
-                              <td className="py-3 px-4 text-center font-mono font-bold text-slate-400 tabular-nums">{idx + 1}</td>
-                              <td className="py-3 px-3 font-mono font-bold text-[#071A4B] tabular-nums">{m.personnelId}</td>
-                              <td className="py-3 px-3 font-semibold text-[#071A4B]">
+                            <tr key={m.id} className="hover:bg-[#FAF8F5]">
+                              <td className="py-3 px-4 text-center font-mono font-bold text-[#64748B] tabular-nums">{idx + 1}</td>
+                              <td className="py-3 px-3 font-mono font-bold text-[#2E1F47] tabular-nums">{m.personnelId}</td>
+                              <td className="py-3 px-3 font-semibold text-[#2E1F47]">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span>{m.name}</span>
                                   {isImportedRecord && (
-                                    <span className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200 text-[#EA580C] text-[10px] font-bold">
+                                    <span className="px-2 py-0.5 rounded-full bg-[#FFF4EC] border border-[#FED7AA] text-[#EA580C] text-[10px] font-bold">
                                       นำเข้า
                                     </span>
                                   )}
                                 </div>
                               </td>
-                              <td className="py-3 px-3 text-slate-500">{affiliationDisplay}</td>
+                              <td className="py-3 px-3 text-[#64748B]">{affiliationDisplay}</td>
                               <td className="py-3 px-3 text-center tabular-nums">
-                                <span className={`font-bold px-2.5 py-0.5 rounded-full ${m.feedback?.part2Before && m.feedback.part2Before >= 4 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                                <span className={`font-bold px-2.5 py-0.5 rounded-full ${m.feedback?.part2Before && m.feedback.part2Before >= 4 ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F3FF] text-[#4C3575]'}`}>
                                   {m.feedback?.part2Before || '-'}
                                 </span>
                               </td>
                               <td className="py-3 px-3 text-center tabular-nums">
-                                <span className={`font-bold px-2.5 py-0.5 rounded-full ${m.feedback?.part2After && m.feedback.part2After >= 4 ? 'bg-emerald-100 text-emerald-800' : m.feedback?.part2After && m.feedback.part2After > (m.feedback?.part2Before || 0) ? 'bg-orange-50 text-[#EA580C]' : 'bg-slate-100 text-slate-600'}`}>
+                                <span className={`font-bold px-2.5 py-0.5 rounded-full ${m.feedback?.part2After && m.feedback.part2After >= 4 ? 'bg-emerald-100 text-emerald-800' : m.feedback?.part2After && m.feedback.part2After > (m.feedback?.part2Before || 0) ? 'bg-[#FFF4EC] text-[#EA580C]' : 'bg-[#F5F3FF] text-[#4C3575]'}`}>
                                   {m.feedback?.part2After || '-'}
                                 </span>
                               </td>
@@ -10217,7 +11728,7 @@ export default function AdminPortal({
                                 <button
                                   type="button"
                                   onClick={() => setSelectedDetailedFeedback(m)}
-                                  className="text-xs font-bold text-[#071A4B] hover:text-white hover:bg-[#071A4B] border border-[#E2E8F0] hover:border-[#071A4B] px-3.5 py-1.5 rounded-full transition cursor-pointer"
+                                  className="text-xs font-bold text-[#5B21B6] hover:text-white hover:bg-[#7C3AED] border border-[#DDD6FE] hover:border-[#7C3AED] px-3.5 py-1.5 rounded-full transition cursor-pointer"
                                 >
                                   ดูข้อมูลประเมินครบ
                                 </button>
@@ -10245,7 +11756,8 @@ export default function AdminPortal({
                 onClose={() => setShowEvaluationImportModal(false)}
                 course={selectedImportCourse}
                 evaluationConfig={activeImportEvalConfig}
-                registrations={registrations}
+                registrations={genuineRegistrations}
+                evaluationResponses={evaluationResponses}
                 personnel={personnel}
                 onImportComplete={result => setEvaluationImportBanner(result)}
               />
@@ -10254,17 +11766,17 @@ export default function AdminPortal({
 
           {/* Detailed answers dialog modal overlay */}
           {selectedDetailedFeedback && (
-            <div className="fixed inset-0 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4 z-[999] animate-in fade-in duration-250">
-              <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[85vh] overflow-y-auto shadow-2xl border border-[#E2E8F0] p-6 space-y-6 animate-in slide-in-from-bottom-6 duration-300">
-                <div className="flex items-start justify-between border-b border-[#E2E8F0] pb-4">
+            <div className="fixed inset-0 bg-[#2E1F47]/45 backdrop-blur-sm flex items-center justify-center p-4 z-[999] animate-in fade-in duration-250">
+              <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[85vh] overflow-y-auto shadow-2xl border border-[#DDD6FE] p-6 space-y-6 animate-in slide-in-from-bottom-6 duration-300">
+                <div className="flex items-start justify-between border-b border-[#E9E4F5] pb-4">
                   <div>
                     <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">Individual Evaluation</span>
-                    <h3 className="text-base font-extrabold text-[#071A4B]">ผลสรุปแบบประเมินผู้เข้าอบรม</h3>
-                    <p className="text-xs text-slate-500 mt-1 tabular-nums">ผู้ตอบ: {selectedDetailedFeedback.name} ({selectedDetailedFeedback.personnelId})</p>
+                    <h3 className="text-base font-extrabold text-[#2E1F47]">ผลสรุปแบบประเมินผู้เข้าอบรม</h3>
+                    <p className="text-xs text-[#64748B] mt-1 tabular-nums">ผู้ตอบ: {selectedDetailedFeedback.name} ({selectedDetailedFeedback.personnelId})</p>
                   </div>
                   <button
                     onClick={() => setSelectedDetailedFeedback(null)}
-                    className="py-1.5 px-4 text-xs font-bold bg-[#F5F7FA] border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] rounded-full cursor-pointer transition"
+                    className="py-1.5 px-4 text-xs font-bold bg-[#FAF8F5] border border-[#DDD6FE] hover:border-[#7C3AED] text-[#2E1F47] rounded-full cursor-pointer transition"
                   >
                     ปิดหน้าต่าง
                   </button>
@@ -10273,8 +11785,8 @@ export default function AdminPortal({
                 <div className="space-y-4">
                   {/* PART 1 */}
                   <div className="space-y-1">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">ส่วนที่ 1: สังกัดหน่วยงานที่ประเมิน</span>
-                    <p className="text-xs bg-[#F5F7FA] border border-[#E2E8F0] p-3 rounded-xl font-bold text-[#071A4B]">
+                    <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider block">ส่วนที่ 1: สังกัดหน่วยงานที่ประเมิน</span>
+                    <p className="text-xs bg-[#FAF8F5] border border-[#E9E4F5] p-3 rounded-xl font-bold text-[#2E1F47]">
                       {selectedDetailedFeedback.feedback?.affiliation === 'อื่นๆ' && selectedDetailedFeedback.feedback?.affiliationOther
                         ? `อื่นๆ (${selectedDetailedFeedback.feedback.affiliationOther})`
                         : (selectedDetailedFeedback.feedback?.affiliation || selectedDetailedFeedback.department)}
@@ -10283,11 +11795,11 @@ export default function AdminPortal({
 
                   {/* PART 2 */}
                   <div className="space-y-2">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">ส่วนที่ 2: ความรู้ความเข้าใจก่อนและหลังอบรม (ความเข้าใจเฉลี่ย)</span>
+                    <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider block">ส่วนที่ 2: ความรู้ความเข้าใจก่อนและหลังอบรม (ความเข้าใจเฉลี่ย)</span>
                     <div className="grid grid-cols-2 gap-3 tabular-nums">
-                      <div className="bg-[#F5F7FA] border border-[#E2E8F0] p-3 rounded-xl">
-                        <span className="text-[10px] font-medium text-slate-400 block">ก่อนรับการอบรม</span>
-                        <span className="text-lg font-extrabold text-[#071A4B]">★ {selectedDetailedFeedback.feedback?.part2Before || '-'} / 5</span>
+                      <div className="bg-[#FAF8F5] border border-[#E9E4F5] p-3 rounded-xl">
+                        <span className="text-[10px] font-medium text-[#64748B] block">ก่อนรับการอบรม</span>
+                        <span className="text-lg font-extrabold text-[#2E1F47]">★ {selectedDetailedFeedback.feedback?.part2Before || '-'} / 5</span>
                       </div>
                       <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl">
                         <span className="text-[10px] font-medium text-emerald-700 block">หลังได้รับการอบรม</span>
@@ -10298,8 +11810,8 @@ export default function AdminPortal({
 
                   {/* PART 3 */}
                   <div className="space-y-2">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">ส่วนที่ 3: ความพึงพอใจจำแนกรายละเอียดคำถาม</span>
-                    <div className="space-y-2.5 bg-[#F5F7FA] border border-[#E2E8F0] p-4 rounded-2xl max-h-[300px] overflow-y-auto">
+                    <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider block">ส่วนที่ 3: ความพึงพอใจจำแนกรายละเอียดคำถาม</span>
+                    <div className="space-y-2.5 bg-[#FAF8F5] border border-[#E9E4F5] p-4 rounded-2xl max-h-[300px] overflow-y-auto">
                       {(() => {
                         const feedbackCourse = courses.find(c => c.id === selectedDetailedFeedback.courseId);
                         const feedbackEvalConfig = feedbackCourse?.customEvaluationConfig || globalEvaluationConfig;
@@ -10310,9 +11822,9 @@ export default function AdminPortal({
                             ?? (q.id === 'q9' ? selectedDetailedFeedback.feedback?.comments : undefined);
 
                           return (
-                            <div key={q.id} className="border-b border-[#E2E8F0] last:border-0 pb-2.5 last:pb-0">
-                              <span className="text-[11px] font-bold text-[#071A4B] flex items-center gap-1.5">
-                                <span className="text-[10px] font-mono text-slate-400 tabular-nums">{idx + 1}.</span>
+                            <div key={q.id} className="border-b border-[#E9E4F5] last:border-0 pb-2.5 last:pb-0">
+                              <span className="text-[11px] font-bold text-[#2E1F47] flex items-center gap-1.5">
+                                <span className="text-[10px] font-mono text-[#64748B] tabular-nums">{idx + 1}.</span>
                                 <span>{q.text}</span>
                               </span>
                               <div className="mt-1">
@@ -10321,7 +11833,7 @@ export default function AdminPortal({
                                     ★ {answerValue ? `${answerValue} / 5` : <span className="text-slate-400 italic font-normal">- ไม่ได้ระบุระดับคะแนน -</span>}
                                   </span>
                                 ) : (
-                                  <p className="text-xs text-slate-600 bg-white px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] italic leading-relaxed">
+                                  <p className="text-xs text-[#4C3575] bg-white px-2.5 py-1.5 rounded-lg border border-[#E9E4F5] italic leading-relaxed">
                                     {answerValue ? `"${answerValue}"` : <span className="text-slate-400 font-mono italic">- ว่าง -</span>}
                                   </p>
                                 )}
@@ -10340,36 +11852,36 @@ export default function AdminPortal({
       ) : (
         /* MANAGE WEB SERVICE EMAIL SETTINGS (GAS CONFIG) */
         <div className="space-y-6" id="settings-tab-content">
-          <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] shadow-sm rounded-2xl p-6 max-w-3xl space-y-6">
+          <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] shadow-sm rounded-3xl p-6 max-w-3xl space-y-6">
             <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                 <Settings className="h-4.5 w-4.5" />
               </div>
               <div>
                 <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] flex items-center gap-2">
-                  <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+                  <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
                   System Integrations
                 </span>
-                <h3 className="text-lg font-extrabold text-[#071A4B] mt-0.5">
-                  กำหนดช่องทางเว็บบริการส่งเมล (<span className="text-[#F97316]">Google Apps Script</span> Integration)
+                <h3 className="text-lg font-extrabold text-[#2E1F47] mt-0.5">
+                  กำหนดช่องทางเว็บบริการส่งเมล (<span className="text-[#EA580C]">Google Apps Script</span> Integration)
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-[#64748B] mt-1">
                   การส่งอีเมล์ยืนยันไปหาบุคลากรฟรี 100% จำเป็นต้องมีการเชื่อมโยง API ไปยัง Google Apps Script ที่ติดตั้งภายใต้โดเมนของคุณ
                 </p>
               </div>
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-bold text-[#071A4B] block">ป้อน Google Apps Script Web App URL ของท่าน</label>
+              <label className="text-xs font-bold text-[#2E1F47] block">ป้อน Google Apps Script Web App URL ของท่าน</label>
               <input
                 type="text"
                 placeholder="https://script.google.com/macros/s/.../exec"
                 value={gasUrl}
                 onChange={(e) => onUpdateGasUrl(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-3 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-3 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                 id="input-gas-url-setting"
               />
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[#64748B]">
                 {gasUrl ? '🔔 บันทึก URL เรียบร้อยแล้ว ระบบจะทำการส่งเมลจริงผ่านบัญชีผู้ใช้งานทันทีที่เริ่มสแกน' : '⚠️ ปัจจุบันระบบใช้ "โหมดทดสอบส่งเมลจำลอง" ประวัติการเช็คอินทั้งหมดจะแสดงใน Console และแจ้งเตือนของหน้าเว็บ'}
               </p>
               {gasUrl && (
@@ -10394,57 +11906,57 @@ export default function AdminPortal({
             </div>
 
             {/* BASE APPLICATION URL SETTINGS */}
-            <hr className="border-[#E2E8F0]" />
+            <hr className="border-[#E9E4F5]" />
 
             <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                 <Globe className="h-4.5 w-4.5" />
               </div>
               <div>
-                <h3 className="text-lg font-extrabold text-[#071A4B]">
+                <h3 className="text-lg font-extrabold text-[#2E1F47]">
                   กำหนด URL ตัวจริงของหน้ารายการสัมมนา (Base Application URL)
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  กำหนด URL ปลายทางหลักของเว็บบอร์ด เพื่อเชื่อมโยง QR Code เผยแพร่ และลิงก์ภายในตั๋วหรืออีเมลให้เปิดทำงานเข้าถึงจากภายนอก/สมาร์ทโฟนได้ถูกต้อง 100% ตัวอย่าง: <code className="bg-[#F5F7FA] border border-[#E2E8F0] px-1.5 py-0.5 rounded text-[#EA580C] font-mono text-[10px]">https://ais-share-xxx.run.app</code>
+                <p className="text-xs text-[#64748B] mt-1">
+                  กำหนด URL ปลายทางหลักของเว็บบอร์ด เพื่อเชื่อมโยง QR Code เผยแพร่ และลิงก์ภายในตั๋วหรืออีเมลให้เปิดทำงานเข้าถึงจากภายนอก/สมาร์ทโฟนได้ถูกต้อง 100% ตัวอย่าง: <code className="bg-[#FAF8F5] border border-[#DDD6FE] px-1.5 py-0.5 rounded text-[#EA580C] font-mono text-[10px]">https://ais-share-xxx.run.app</code>
                 </p>
               </div>
             </div>
 
             {(window.location.origin.includes('aistudio.google.com') || window.location.origin.includes('googleusercontent.com')) && !baseAppUrl && (
-              <div className="bg-orange-50 border border-orange-200 p-3.5 rounded-2xl text-[11px] leading-relaxed text-[#071A4B] space-y-1">
+              <div className="bg-[#FFF4EC] border border-[#FED7AA] p-3.5 rounded-2xl text-[11px] leading-relaxed text-[#2E1F47] space-y-1">
                 <span className="font-bold flex items-center gap-1 text-xs text-[#EA580C]">⚠️ แนะนำอย่างยิ่งสำหรับการรันบน sandbox (aistudio)</span>
-                <p>เนื่องจากหน้าจอนี้รันภายในเฟรมตรวจงานของสตูดิโอ หากนำโทรศัพท์สแกน QR Code ดั้งเดิมจะติดปัญหาเปิดไม่ขึ้นเพราะโดเมน <code className="font-mono bg-white border border-orange-200 rounded text-[#071A4B] px-1">aistudio.google.com</code> จำกัดสิทธิ์เฉพาะนักพัฒนา</p>
+                <p>เนื่องจากหน้าจอนี้รันภายในเฟรมตรวจงานของสตูดิโอ หากนำโทรศัพท์สแกน QR Code ดั้งเดิมจะติดปัญหาเปิดไม่ขึ้นเพราะโดเมน <code className="font-mono bg-white border border-[#FED7AA] rounded text-[#2E1F47] px-1">aistudio.google.com</code> จำกัดสิทธิ์เฉพาะนักพัฒนา</p>
                 <p className="font-bold text-[#EA580C]">• โปรดคัดลอกลิงก์ตัวจริงจากการกดปุ่มแชร์ขวาบนของ AI Studio (สัตยาบันเป็นลิงก์ .run.app) มาวางใส่กล่องด้านล่างนี้ได้เลยค่ะ!</p>
               </div>
             )}
 
             <div className="space-y-2">
-              <label className="text-xs font-bold text-[#071A4B] block">ป้อน URL แอปพลิเคชันตัวจริง (Base App URL สำหรับสร้างลิงก์และสแกนเช็คอินจริง)</label>
+              <label className="text-xs font-bold text-[#2E1F47] block">ป้อน URL แอปพลิเคชันตัวจริง (Base App URL สำหรับสร้างลิงก์และสแกนเช็คอินจริง)</label>
               <input
                 type="text"
                 placeholder="https://ais-pre-3fyg4vczltrub3tzakr4q2-314979693296.asia-southeast1.run.app"
                 value={baseAppUrl}
                 onChange={(e) => onUpdateBaseAppUrl(e.target.value)}
-                className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-3 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-3 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                 id="input-base-app-url-setting"
               />
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[#64748B]">
                 {baseAppUrl ? `🔔 ปัจจุบันระบบกำลังล็อคลิงก์และ QR Code ทั้งหมดให้ยิงตรงไปที่ดาวเทียม: ${baseAppUrl}` : `🌐 ปัจจุบันใช้ระบบดึงอัตโนมัติจากเว็บบราวเซอร์เป็นหลัง: ${window.location.origin}`}
               </p>
             </div>
 
             {/* EMAIL TEMPLATE EDITORS */}
-            <hr className="border-[#E2E8F0]" />
+            <hr className="border-[#E9E4F5]" />
 
             <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                 <Mail className="h-4.5 w-4.5" />
               </div>
               <div>
-                <h3 className="text-base font-extrabold text-[#071A4B]">
+                <h3 className="text-base font-extrabold text-[#2E1F47]">
                   ปรับแต่งหัวข้อและเนื้อหาอีเมลอัตโนมัติ (Automated Email Customizer)
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-[#64748B] mt-1">
                   คุณสามารถออกแบบเนื้อหาจดหมายตอบกลับ (ทั้งหัวเรื่องและตัวข้อความ) ที่ระบบส่งยืนยันหาคุณครู/ผู้ร่วมลงทะเบียนเข้าเรียนโดยอัตโนมัติ (รองรับข้อมูลด้วยตัวแปรและการพิมพ์โค้ด HTML)
                 </p>
               </div>
@@ -10453,17 +11965,17 @@ export default function AdminPortal({
              {/* EMAIL TEMPLATE EDITORS TABBED CONTAINER */}
              <div className="space-y-4">
                {/* Tab buttons */}
-               <div className="flex flex-wrap gap-2 border-b border-[#E2E8F0] pb-3">
+               <div className="flex flex-wrap gap-2 border-b border-[#E9E4F5] pb-3">
                  <button
                    type="button"
                    onClick={() => setSelectedTemplateTab('register')}
                    className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-full border transition cursor-pointer ${
                      selectedTemplateTab === 'register'
-                       ? 'bg-[#F97316] border-[#EA580C] text-white'
-                       : 'border-[#E2E8F0] bg-white text-[#071A4B] hover:border-[#071A4B]'
+                       ? 'bg-[#EA580C] border-[#EA580C] text-white'
+                       : 'border-[#DDD6FE] bg-white text-[#2E1F47] hover:border-[#7C3AED]'
                    }`}
                  >
-                   <span className={`w-2 h-2 rounded-full ${selectedTemplateTab === 'register' ? 'bg-white' : 'bg-[#F97316]'}`}></span>
+                   <span className={`w-2 h-2 rounded-full ${selectedTemplateTab === 'register' ? 'bg-white' : 'bg-[#EA580C]'}`}></span>
                    <span>1. ยืนยันการลงทะเบียน</span>
                  </button>
                  <button
@@ -10471,11 +11983,11 @@ export default function AdminPortal({
                    onClick={() => setSelectedTemplateTab('checkin')}
                    className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-full border transition cursor-pointer ${
                      selectedTemplateTab === 'checkin'
-                       ? 'bg-[#071A4B] border-[#071A4B] text-white'
-                       : 'border-[#E2E8F0] bg-white text-[#071A4B] hover:border-[#071A4B]'
+                       ? 'bg-[#7C3AED] border-[#7C3AED] text-white'
+                       : 'border-[#DDD6FE] bg-white text-[#2E1F47] hover:border-[#7C3AED]'
                    }`}
                  >
-                   <span className={`w-2 h-2 rounded-full ${selectedTemplateTab === 'checkin' ? 'bg-[#F97316]' : 'bg-[#071A4B]'}`}></span>
+                   <span className={`w-2 h-2 rounded-full ${selectedTemplateTab === 'checkin' ? 'bg-orange-200' : 'bg-[#7C3AED]'}`}></span>
                    <span>2. เช็คอินเข้าอบรมสำเร็จ</span>
                  </button>
                  <button
@@ -10483,11 +11995,11 @@ export default function AdminPortal({
                    onClick={() => setSelectedTemplateTab('reminder')}
                    className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-full border transition cursor-pointer ${
                      selectedTemplateTab === 'reminder'
-                       ? 'bg-[#0D2566] border-[#0D2566] text-white'
-                       : 'border-[#E2E8F0] bg-white text-[#071A4B] hover:border-[#071A4B]'
+                       ? 'bg-[#5B21B6] border-[#5B21B6] text-white'
+                       : 'border-[#DDD6FE] bg-white text-[#2E1F47] hover:border-[#7C3AED]'
                    }`}
                  >
-                   <span className={`w-2 h-2 rounded-full ${selectedTemplateTab === 'reminder' ? 'bg-[#F97316]' : 'bg-slate-400'}`}></span>
+                   <span className={`w-2 h-2 rounded-full ${selectedTemplateTab === 'reminder' ? 'bg-orange-200' : 'bg-[#A78BFA]'}`}></span>
                    <span>3. เตรียมความพร้อมเข้าอบรม</span>
                  </button>
                  <button
@@ -10496,7 +12008,7 @@ export default function AdminPortal({
                    className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-full border transition cursor-pointer ${
                      selectedTemplateTab === 'evaluation'
                        ? 'bg-emerald-600 border-emerald-600 text-white'
-                       : 'border-[#E2E8F0] bg-white text-[#071A4B] hover:border-[#071A4B]'
+                       : 'border-[#DDD6FE] bg-white text-[#2E1F47] hover:border-[#7C3AED]'
                    }`}
                  >
                    <span className={`w-2 h-2 rounded-full ${selectedTemplateTab === 'evaluation' ? 'bg-white' : 'bg-emerald-500'}`}></span>
@@ -10505,25 +12017,25 @@ export default function AdminPortal({
                </div>
 
                {/* Active Editor Card */}
-               <div className="border border-[#E2E8F0] p-6 rounded-2xl bg-white space-y-4 shadow-xs">
+               <div className="border border-[#E9E4F5] p-6 rounded-2xl bg-white space-y-4 shadow-xs">
                  {selectedTemplateTab === 'register' && (
                    <div className="space-y-4">
-                     <div className="border-b border-[#E2E8F0] pb-2">
-                       <h4 className="text-sm font-extrabold text-[#071A4B]">1. อีเมลยืนยันการลงทะเบียนสำเร็จ (Registration Template)</h4>
-                       <p className="text-xs text-slate-400 mt-0.5">ส่งหาผู้ใช้ทันทีหลังจากกดลงทะเบียนเรียนผ่านพอร์ทัลผู้เรียนสำเร็จ</p>
+                     <div className="border-b border-[#E9E4F5] pb-2">
+                       <h4 className="text-sm font-extrabold text-[#2E1F47]">1. อีเมลยืนยันการลงทะเบียนสำเร็จ (Registration Template)</h4>
+                       <p className="text-xs text-[#64748B] mt-0.5">ส่งหาผู้ใช้ทันทีหลังจากกดลงทะเบียนเรียนผ่านพอร์ทัลผู้เรียนสำเร็จ</p>
                      </div>
                      <div className="space-y-1.5">
-                       <label className="text-[11px] font-bold text-[#071A4B] block">หัวเรื่องอีเมล (Subject Line)</label>
+                       <label className="text-[11px] font-bold text-[#2E1F47] block">หัวเรื่องอีเมล (Subject Line)</label>
                        <input
                          type="text"
                          value={registerSubject}
                          onChange={(e) => setRegisterSubject(e.target.value)}
-                         className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-bold text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                         className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs font-bold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                          placeholder="ป้อนหัวข้อจดหมาย..."
                        />
                      </div>
                      <div className="space-y-1.5">
-                       <label className="text-[11px] font-bold text-[#071A4B] block">เนื้อหาจดหมาย (Visual Editor &amp; HTML)</label>
+                       <label className="text-[11px] font-bold text-[#2E1F47] block">เนื้อหาจดหมาย (Visual Editor &amp; HTML)</label>
                        <VisualHtmlEditor
                          value={registerHtml}
                          onChange={setRegisterHtml}
@@ -10539,22 +12051,22 @@ export default function AdminPortal({
 
                  {selectedTemplateTab === 'checkin' && (
                    <div className="space-y-4">
-                     <div className="border-b border-[#E2E8F0] pb-2">
-                       <h4 className="text-sm font-extrabold text-[#071A4B]">2. อีเมลแจ้งประวัติการเช็คอินเข้าเรียนสำเร็จ (Check-In Template)</h4>
-                       <p className="text-xs text-slate-400 mt-0.5">ส่งหาผู้เรียนอัตโนมัติทันทีที่สแกนเช็คอินหน้าห้องอบรมสัมมนาเสร็จสิ้น</p>
+                     <div className="border-b border-[#E9E4F5] pb-2">
+                       <h4 className="text-sm font-extrabold text-[#2E1F47]">2. อีเมลแจ้งประวัติการเช็คอินเข้าเรียนสำเร็จ (Check-In Template)</h4>
+                       <p className="text-xs text-[#64748B] mt-0.5">ส่งหาผู้เรียนอัตโนมัติทันทีที่สแกนเช็คอินหน้าห้องอบรมสัมมนาเสร็จสิ้น</p>
                      </div>
                      <div className="space-y-1.5">
-                       <label className="text-[11px] font-bold text-[#071A4B] block">หัวเรื่องอีเมล (Subject Line)</label>
+                       <label className="text-[11px] font-bold text-[#2E1F47] block">หัวเรื่องอีเมล (Subject Line)</label>
                        <input
                          type="text"
                          value={checkinSubject}
                          onChange={(e) => setCheckinSubject(e.target.value)}
-                         className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-bold text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                         className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs font-bold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                          placeholder="ป้อนหัวข้อจดหมาย..."
                        />
                      </div>
                      <div className="space-y-1.5">
-                       <label className="text-[11px] font-bold text-[#071A4B] block">เนื้อหาจดหมาย (Visual Editor &amp; HTML)</label>
+                       <label className="text-[11px] font-bold text-[#2E1F47] block">เนื้อหาจดหมาย (Visual Editor &amp; HTML)</label>
                        <VisualHtmlEditor
                          value={checkinHtml}
                          onChange={setCheckinHtml}
@@ -10570,22 +12082,22 @@ export default function AdminPortal({
 
                  {selectedTemplateTab === 'reminder' && (
                    <div className="space-y-4">
-                     <div className="border-b border-[#E2E8F0] pb-2">
-                       <h4 className="text-sm font-extrabold text-[#071A4B]">3. อีเมลเตรียมความพร้อมก่อนวันเข้าอบรม (Reminder Template)</h4>
-                       <p className="text-xs text-slate-400 mt-0.5">ใช้เป็นแม่แบบในการส่งจดหมายแจ้งเตือนล่วงหน้าก่อนวันอบรมสัมมนาจริง (สามารถแก้ไขในป๊อปอัปก่อนส่งได้อีกครั้ง)</p>
+                     <div className="border-b border-[#E9E4F5] pb-2">
+                       <h4 className="text-sm font-extrabold text-[#2E1F47]">3. อีเมลเตรียมความพร้อมก่อนวันเข้าอบรม (Reminder Template)</h4>
+                       <p className="text-xs text-[#64748B] mt-0.5">ใช้เป็นแม่แบบในการส่งจดหมายแจ้งเตือนล่วงหน้าก่อนวันอบรมสัมมนาจริง (สามารถแก้ไขในป๊อปอัปก่อนส่งได้อีกครั้ง)</p>
                      </div>
                      <div className="space-y-1.5">
-                       <label className="text-[11px] font-bold text-[#071A4B] block">หัวเรื่องอีเมล (Subject Line)</label>
+                       <label className="text-[11px] font-bold text-[#2E1F47] block">หัวเรื่องอีเมล (Subject Line)</label>
                        <input
                          type="text"
                          value={reminderSubject}
                          onChange={(e) => setReminderSubject(e.target.value)}
-                         className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-bold text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                         className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs font-bold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                          placeholder="ป้อนหัวข้อจดหมาย..."
                        />
                      </div>
                      <div className="space-y-1.5">
-                       <label className="text-[11px] font-bold text-[#071A4B] block">เนื้อหาจดหมาย (Visual Editor &amp; HTML)</label>
+                       <label className="text-[11px] font-bold text-[#2E1F47] block">เนื้อหาจดหมาย (Visual Editor &amp; HTML)</label>
                        <VisualHtmlEditor
                          value={reminderHtml}
                          onChange={setReminderHtml}
@@ -10601,22 +12113,22 @@ export default function AdminPortal({
 
                  {selectedTemplateTab === 'evaluation' && (
                    <div className="space-y-4">
-                     <div className="border-b border-[#E2E8F0] pb-2">
-                       <h4 className="text-sm font-extrabold text-[#071A4B]">4. อีเมลส่งฟอร์มประเมินความพึงพอใจการอบรม (Evaluation Template)</h4>
-                       <p className="text-xs text-slate-400 mt-0.5">ใช้เป็นแม่แบบส่งลิงก์ตอบแบบประเมินรายบุคคลเพื่อรวบรวมเป็นงานวิจัยเชิงวิจัย (สามารถแก้ไขก่อนกระจายส่งได้)</p>
+                     <div className="border-b border-[#E9E4F5] pb-2">
+                       <h4 className="text-sm font-extrabold text-[#2E1F47]">4. อีเมลส่งฟอร์มประเมินความพึงพอใจการอบรม (Evaluation Template)</h4>
+                       <p className="text-xs text-[#64748B] mt-0.5">ใช้เป็นแม่แบบส่งลิงก์ตอบแบบประเมินรายบุคคลเพื่อรวบรวมเป็นงานวิจัยเชิงวิจัย (สามารถแก้ไขก่อนกระจายส่งได้)</p>
                      </div>
                      <div className="space-y-1.5">
-                       <label className="text-[11px] font-bold text-[#071A4B] block">หัวเรื่องอีเมล (Subject Line)</label>
+                       <label className="text-[11px] font-bold text-[#2E1F47] block">หัวเรื่องอีเมล (Subject Line)</label>
                        <input
                          type="text"
                          value={evaluationSubject}
                          onChange={(e) => setEvaluationSubject(e.target.value)}
-                         className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-bold text-[#071A4B] focus:outline-none focus:border-[#EA580C]"
+                         className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs font-bold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                          placeholder="ป้อนหัวข้อจดหมาย..."
                        />
                      </div>
                      <div className="space-y-1.5">
-                       <label className="text-[11px] font-bold text-[#071A4B] block">เนื้อหาจดหมาย (Visual Editor &amp; HTML)</label>
+                       <label className="text-[11px] font-bold text-[#2E1F47] block">เนื้อหาจดหมาย (Visual Editor &amp; HTML)</label>
                        <VisualHtmlEditor
                          value={evaluationHtml}
                          onChange={setEvaluationHtml}
@@ -10633,7 +12145,7 @@ export default function AdminPortal({
              </div>
 
              {/* DYNAMIC VARIABLE REPLACEMENT INSTRUCTIONS */}
-             <div className="bg-orange-50/60 border border-orange-200/80 p-4 rounded-2xl text-[11px] text-[#071A4B] space-y-1.5 leading-relaxed">
+             <div className="bg-[#FFF4EC] border border-[#FED7AA] p-4 rounded-2xl text-[11px] text-[#2E1F47] space-y-1.5 leading-relaxed">
                <span className="font-extrabold text-[#EA580C] block text-xs">💡 คำจำเพาะตัวแปรอัตโนมัติ (Dynamic Replacement Tokens):</span>
                <p>สามารถป้อนคำในวงเล็บปีกกาด้านล่าง เพื่อให้ระบบแทนค่าข้อมูลผู้เรียนและรายละเอียดหลักสูตรแยกรายบุคคลโดยอัตโนมัติเมื่อจัดส่ง:</p>
                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-2 font-mono text-[10px]">
@@ -10648,7 +12160,7 @@ export default function AdminPortal({
                </div>
              </div>
 
-             <div className="flex gap-3 justify-end pt-3 border-t border-[#E2E8F0]">
+             <div className="flex gap-3 justify-end pt-3 border-t border-[#E9E4F5]">
                <button
                  type="button"
                  onClick={() => {
@@ -10672,7 +12184,7 @@ export default function AdminPortal({
                      }
                    );
                  }}
-                 className="px-4 h-10 text-xs border border-[#E2E8F0] bg-white hover:border-[#071A4B] hover:bg-slate-50 text-[#071A4B] rounded-full transition font-bold cursor-pointer"
+                 className="px-4 h-10 text-xs border border-[#DDD6FE] bg-white hover:border-[#7C3AED] hover:bg-[#F5F3FF] text-[#2E1F47] rounded-full transition font-bold cursor-pointer"
                >
                  รีเซ็ตกลับเป็นค่าเริ่มต้น
                </button>
@@ -10680,7 +12192,7 @@ export default function AdminPortal({
                  type="button"
                  disabled={savingTemplate}
                  onClick={handleSaveEmailTemplates}
-                 className="px-6 h-10 text-xs bg-[#F97316] hover:bg-[#EA580C] disabled:bg-slate-300 text-white font-bold rounded-full transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                 className="px-6 h-10 text-xs bg-[#EA580C] hover:bg-[#C2410C] disabled:bg-slate-300 text-white font-bold rounded-full transition flex items-center gap-1.5 shadow-sm cursor-pointer"
                >
                  {savingTemplate ? 'กำลังบันทึก...' : '💾 บันทึกเทมเพลตจดหมาย'}
                </button>
@@ -10689,7 +12201,7 @@ export default function AdminPortal({
                <p className="text-xs text-emerald-600 font-extrabold text-right">✓ บันทึกโครงสร้างเทมเพลตจดหมายและเชื่อมระบบเรียบร้อย!</p>
              )}
 
-            <hr className="border-[#E2E8F0]" />
+            <hr className="border-[#E9E4F5]" />
 
             <AppsScriptGuide />
           </div>
@@ -10699,45 +12211,45 @@ export default function AdminPortal({
 
       {/* QR MODAL GENERATION & DISPLAY FOR COURSE CHECK-INS */}
       {showQrModal && qrCourse && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#E2E8F0] flex flex-col">
-            <div className="p-6 bg-[#F5F7FA] border-b border-[#E2E8F0] flex justify-between items-start gap-3">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#DDD6FE] flex flex-col">
+            <div className="p-6 bg-[#F5F3FF] border-b border-[#DDD6FE] flex justify-between items-start gap-3">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                   <QrCode className="h-5 w-5" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">
                     Check-In QR Code
                   </span>
-                  <h3 className="text-base font-extrabold text-[#071A4B] mt-0.5">
+                  <h3 className="text-base font-extrabold text-[#2E1F47] mt-0.5">
                     โค้ดสแกนประจำวิทยากรอบรม
                   </h3>
                 </div>
               </div>
-              <button onClick={() => { setShowQrModal(false); setQrCourse(null); setCopiedLink(false); }} className="text-slate-400 hover:text-[#071A4B] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
+              <button onClick={() => { setShowQrModal(false); setQrCourse(null); setCopiedLink(false); }} className="text-[#64748B] hover:text-[#2E1F47] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
             </div>
 
             <div className="p-6 flex flex-col items-center text-center space-y-4 overflow-y-auto">
-              <p className="text-sm font-bold text-[#071A4B] leading-snug">{qrCourse.title}</p>
+              <p className="text-sm font-bold text-[#2E1F47] leading-snug">{qrCourse.title}</p>
               
               {/* Real high-quality scannable QR Code */}
-              <div className="p-4 bg-[#F5F7FA] border border-[#E2E8F0] rounded-2xl flex flex-col items-center justify-center">
+              <div className="p-4 bg-[#FAF8F5] border border-[#DDD6FE] rounded-2xl flex flex-col items-center justify-center">
                 <img 
                   src={`https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(`${getCleanOrigin()}/?courseId=${qrCourse.id}&action=checkin`)}`}
                   alt="Check-In QR Code"
-                  className="w-56 h-56 rounded-xl object-contain bg-white border border-[#E2E8F0] p-2"
+                  className="w-56 h-56 rounded-xl object-contain bg-white border border-[#E9E4F5] p-2"
                   referrerPolicy="no-referrer"
                 />
               </div>
 
               {/* Time validator indicators */}
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-left w-full text-xs text-amber-900">
+              <div className="bg-[#FFF4EC] border border-[#FED7AA] rounded-2xl p-3 text-left w-full text-xs text-[#9A3412]">
                 <p className="font-bold flex items-center gap-1.5">
                   <Clock className="h-4 w-4 text-[#EA580C] shrink-0" />
                   <span>สัญกรณ์ตรวจสอบเวลา Time-based Validation</span>
                 </p>
-                <p className="text-[11px] text-amber-800 mt-1 tabular-nums">
+                <p className="text-[11px] text-[#9A3412] mt-1 tabular-nums">
                   ช่วงเวลาเป้าหมายเปิดเช็คอิน: {qrCourse.qrOpenTime ? new Date(qrCourse.qrOpenTime).toLocaleString('th-TH') : 'ฟรีไม่ล็อกเริ่มต้น'}<br />
                   ช่วงสิ้นสุดระบบล็อก: {qrCourse.qrCloseTime ? new Date(qrCourse.qrCloseTime).toLocaleString('th-TH') : 'ไม่มีล็อกปิด'}
                 </p>
@@ -10752,18 +12264,18 @@ export default function AdminPortal({
                     setCopiedLink(true);
                     setTimeout(() => setCopiedLink(false), 2000);
                   }}
-                  className="w-full bg-[#F97316] hover:bg-[#EA580C] text-white font-bold py-2.5 px-5 rounded-full text-xs transition duration-150 flex items-center justify-between gap-2 min-h-[44px] cursor-pointer shadow-sm"
+                  className="w-full bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold py-2.5 px-5 rounded-full text-xs transition duration-150 flex items-center justify-between gap-2 min-h-[44px] cursor-pointer shadow-sm"
                   id="btn-copy-checkin-link"
                 >
                   <span className="flex items-center gap-2">
                     {copiedLink ? <CheckCircle className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                     <span>{copiedLink ? 'คัดลอกลิงก์สแกนแล้ว!' : 'คัดลอกลิงก์สำหรับสแกนเข้างาน'}</span>
                   </span>
-                  <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                     <ArrowRight className="h-3.5 w-3.5" />
                   </span>
                 </button>
-                <p className="text-[10px] text-slate-500">เมื่อผู้ใช้สแกนผ่านลิงก์นี้ ระบบจะบันทึกเช็คอินสัญชาตลักษณ์และเปิดแบบประเมินผู้ใช้ทันที</p>
+                <p className="text-[10px] text-[#64748B]">เมื่อผู้ใช้สแกนผ่านลิงก์นี้ ระบบจะบันทึกเช็คอินสัญชาตลักษณ์และเปิดแบบประเมินผู้ใช้ทันที</p>
               </div>
             </div>
           </div>
@@ -10772,40 +12284,40 @@ export default function AdminPortal({
 
       {/* QR MODAL GENERATION & DISPLAY FOR COURSE EVALUATION / SURVEY */}
       {showEvalQrModal && qrCourse && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#E2E8F0] flex flex-col">
-            <div className="p-6 bg-[#F5F7FA] border-b border-[#E2E8F0] flex justify-between items-start gap-3">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#DDD6FE] flex flex-col">
+            <div className="p-6 bg-[#F5F3FF] border-b border-[#DDD6FE] flex justify-between items-start gap-3">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                   <FileSpreadsheet className="h-5 w-5" />
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-emerald-600 block">
+                  <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-emerald-700 block">
                     Evaluation QR Code
                   </span>
-                  <h3 className="text-base font-extrabold text-[#071A4B] mt-0.5">
+                  <h3 className="text-base font-extrabold text-[#2E1F47] mt-0.5">
                     โค้ดสแกนเพื่อทำแบบประเมินผลหลังอบรม
                   </h3>
                 </div>
               </div>
-              <button onClick={() => { setShowEvalQrModal(false); setQrCourse(null); setCopiedLink(false); }} className="text-slate-400 hover:text-[#071A4B] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
+              <button onClick={() => { setShowEvalQrModal(false); setQrCourse(null); setCopiedLink(false); }} className="text-[#64748B] hover:text-[#2E1F47] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
             </div>
 
             <div className="p-6 flex flex-col items-center text-center space-y-4 overflow-y-auto">
-              <p className="text-sm font-bold text-[#071A4B] leading-snug">{qrCourse.title}</p>
+              <p className="text-sm font-bold text-[#2E1F47] leading-snug">{qrCourse.title}</p>
               
               {/* Real high-quality scannable QR Code */}
-              <div className="p-4 bg-[#F5F7FA] border border-[#E2E8F0] rounded-2xl flex flex-col items-center justify-center">
+              <div className="p-4 bg-[#FAF8F5] border border-[#DDD6FE] rounded-2xl flex flex-col items-center justify-center">
                 <img 
                   src={`https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(`${getCleanOrigin()}/?courseId=${qrCourse.id}&action=feedback`)}`}
                   alt="Evaluation QR Code"
-                  className="w-56 h-56 rounded-xl object-contain bg-white border border-[#E2E8F0] p-2"
+                  className="w-56 h-56 rounded-xl object-contain bg-white border border-[#E9E4F5] p-2"
                   referrerPolicy="no-referrer"
                 />
               </div>
 
               {/* Information text */}
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-left w-full text-xs text-emerald-900">
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-left w-full text-xs text-emerald-900">
                 <p className="font-bold flex items-center gap-1.5">
                   <FileSpreadsheet className="h-4 w-4 text-emerald-700 shrink-0" />
                   <span>สแกนตอบแบบประเมินความพึงพอใจ</span>
@@ -10824,14 +12336,14 @@ export default function AdminPortal({
                     setCopiedLink(true);
                     setTimeout(() => setCopiedLink(false), 2000);
                   }}
-                  className="w-full bg-[#071A4B] hover:bg-[#0D2566] text-white font-bold py-2.5 px-5 rounded-full text-xs transition duration-150 flex items-center justify-between gap-2 min-h-[44px] cursor-pointer shadow-sm"
+                  className="w-full bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold py-2.5 px-5 rounded-full text-xs transition duration-150 flex items-center justify-between gap-2 min-h-[44px] cursor-pointer shadow-sm"
                   id="btn-copy-feedback-link"
                 >
                   <span className="flex items-center gap-2">
-                    {copiedLink ? <CheckCircle className="h-4 w-4 text-[#EA580C]" /> : <Copy className="h-4 w-4 text-[#EA580C]" />}
+                    {copiedLink ? <CheckCircle className="h-4 w-4 text-[#FED7AA]" /> : <Copy className="h-4 w-4 text-[#FED7AA]" />}
                     <span>{copiedLink ? 'คัดลอกลิงก์แบบประเมินแล้ว!' : 'คัดลอกลิงก์แบบประเมินความพึงพอใจ'}</span>
                   </span>
-                  <span className="w-7 h-7 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                     <ArrowRight className="h-3.5 w-3.5" />
                   </span>
                 </button>
@@ -10843,38 +12355,38 @@ export default function AdminPortal({
 
       {/* MANUAL REGISTER PARTICIPANT MODAL */}
       {showManualRegisterModal && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#E2E8F0] flex flex-col">
-            <div className="p-6 bg-[#F5F7FA] border-b border-[#E2E8F0] flex justify-between items-start gap-3">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#DDD6FE] flex flex-col">
+            <div className="p-6 bg-[#F5F3FF] border-b border-[#DDD6FE] flex justify-between items-start gap-3">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                   <UserPlus className="h-5 w-5" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">
                     Manual Registration
                   </span>
-                  <h3 className="text-base font-extrabold text-[#071A4B] mt-0.5 leading-snug">
+                  <h3 className="text-base font-extrabold text-[#2E1F47] mt-0.5 leading-snug">
                     เพิ่มผู้เข้าอบรมด้วยตนเอง (Manual)
                   </h3>
-                  <p className="text-xs text-slate-500 mt-1">
-                    หลักสูตร: <span className="font-bold text-[#071A4B]">{courses.find(c => c.id === selectedCourseId)?.title}</span>
+                  <p className="text-xs text-[#64748B] mt-1">
+                    หลักสูตร: <span className="font-bold text-[#2E1F47]">{courses.find(c => c.id === selectedCourseId)?.title}</span>
                   </p>
                 </div>
               </div>
-              <button onClick={() => setShowManualRegisterModal(false)} className="text-slate-400 hover:text-[#071A4B] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
+              <button onClick={() => setShowManualRegisterModal(false)} className="text-[#64748B] hover:text-[#2E1F47] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
             </div>
 
             <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
               {manualRegisterError && (
-                <div className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-2.5 rounded-xl text-xs font-bold">
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-2.5 rounded-2xl text-xs font-bold">
                   ⚠️ {manualRegisterError}
                 </div>
               )}
 
               {/* Autocomplete / Select existing personnel */}
               <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-500 block uppercase tracking-wider">
+                <label className="text-[10px] font-black text-[#4C3575] block uppercase tracking-wider">
                   🔍 ค้นหาและเลือกรายชื่อบุคลากร (พิมพ์เพื่อค้นหา)
                 </label>
                 <div className="relative">
@@ -10883,16 +12395,16 @@ export default function AdminPortal({
                     placeholder="พิมพ์รหัสพนักงาน, ชื่อ-นามสกุล, อีเมล หรือหน่วยงาน..."
                     value={manualSearchQuery}
                     onChange={(e) => setManualSearchQuery(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 pl-9 pr-8 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] min-h-[40px] font-bold"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 pl-9 pr-8 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[40px] font-bold"
                   />
-                  <div className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
+                  <div className="absolute left-3 top-1/2 -translate-y-1/2 text-[#64748B]">
                     <Search className="h-4 w-4" />
                   </div>
                   {manualSearchQuery && (
                     <button
                       type="button"
                       onClick={() => setManualSearchQuery('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 font-extrabold p-1 text-xs cursor-pointer"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#2E1F47] font-extrabold p-1 text-xs cursor-pointer"
                     >
                       ✕
                     </button>
@@ -10900,7 +12412,7 @@ export default function AdminPortal({
                 </div>
 
                 {/* Filtered List Selection Area */}
-                <div className="border border-[#E2E8F0] rounded-xl bg-[#F5F7FA] max-h-40 overflow-y-auto divide-y divide-[#E2E8F0]">
+                <div className="border border-[#DDD6FE] rounded-2xl bg-[#FAF8F5] max-h-40 overflow-y-auto divide-y divide-[#E9E4F5]">
                   {(() => {
                     const query = manualSearchQuery.trim().toLowerCase();
                     const filtered = personnel.filter(p => {
@@ -10915,7 +12427,7 @@ export default function AdminPortal({
 
                     if (filtered.length === 0) {
                       return (
-                        <div className="p-3 text-xs text-slate-400 text-center font-bold">
+                        <div className="p-3 text-xs text-[#64748B] text-center font-bold">
                           ❌ ไม่พบรายชื่อบุคลากรที่ตรงกับเงื่อนไขค้นหา
                         </div>
                       );
@@ -10936,19 +12448,19 @@ export default function AdminPortal({
                             });
                             setManualRegisterError('');
                           }}
-                          className={`w-full text-left p-2 px-3 hover:bg-orange-50/70 text-xs transition flex flex-col gap-0.5 cursor-pointer ${
-                            isSelected ? 'bg-orange-50 border-l-4 border-[#EA580C]' : ''
+                          className={`w-full text-left p-2 px-3 hover:bg-[#FFF4EC]/70 text-xs transition flex flex-col gap-0.5 cursor-pointer ${
+                            isSelected ? 'bg-[#FFF4EC] border-l-4 border-[#EA580C]' : ''
                           }`}
                         >
-                          <div className="font-extrabold text-[#071A4B] flex items-center justify-between">
+                          <div className="font-extrabold text-[#2E1F47] flex items-center justify-between">
                             <span className={isSelected ? 'text-[#EA580C] font-black' : ''}>{p.name}</span>
-                            <span className="text-[10px] bg-slate-200/70 text-slate-700 px-1.5 py-0.5 rounded font-mono font-bold tabular-nums">
+                            <span className="text-[10px] bg-[#EDE9FE] text-[#4C3575] px-1.5 py-0.5 rounded font-mono font-bold tabular-nums">
                               {p.id}
                             </span>
                           </div>
-                          <div className="text-[10px] text-slate-500 flex items-center justify-between mt-0.5">
+                          <div className="text-[10px] text-[#64748B] flex items-center justify-between mt-0.5">
                             <span className="truncate max-w-[200px]">{p.email}</span>
-                            <span className="text-[#071A4B] font-semibold truncate max-w-[180px]">{p.department}</span>
+                            <span className="text-[#4C3575] font-semibold truncate max-w-[180px]">{p.department}</span>
                           </div>
                         </button>
                       );
@@ -10957,77 +12469,182 @@ export default function AdminPortal({
                 </div>
               </div>
 
-              <div className="border-t border-[#E2E8F0] my-2 pt-2"></div>
+              <div className="border-t border-[#E9E4F5] my-2 pt-2"></div>
 
               {/* Personnel ID */}
               <div className="space-y-1">
-                <label className="text-[10px] font-black text-slate-500 block uppercase tracking-wider">รหัสบุคลากร *</label>
+                <label className="text-[10px] font-black text-[#4C3575] block uppercase tracking-wider">รหัสบุคลากร *</label>
                 <input
                   type="text"
                   placeholder="เช่น 10502011"
                   value={manualRegisterForm.personnelId}
                   onChange={(e) => setManualRegisterForm({ ...manualRegisterForm, personnelId: e.target.value })}
-                  className="w-full bg-white border border-[#E2E8F0] p-3 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] min-h-[40px] font-bold"
+                  className="w-full bg-white border border-[#DDD6FE] p-3 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[40px] font-bold"
                 />
               </div>
 
               {/* Full Name */}
               <div className="space-y-1">
-                <label className="text-[10px] font-black text-slate-500 block uppercase tracking-wider">ชื่อ-นามสกุลจริง *</label>
+                <label className="text-[10px] font-black text-[#4C3575] block uppercase tracking-wider">ชื่อ-นามสกุลจริง *</label>
                 <input
                   type="text"
                   placeholder="เช่น สมชาย ใจดี"
                   value={manualRegisterForm.name}
                   onChange={(e) => setManualRegisterForm({ ...manualRegisterForm, name: e.target.value })}
-                  className="w-full bg-white border border-[#E2E8F0] p-3 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] min-h-[40px] font-bold"
+                  className="w-full bg-white border border-[#DDD6FE] p-3 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[40px] font-bold"
                 />
               </div>
 
               {/* Email Address */}
               <div className="space-y-1">
-                <label className="text-[10px] font-black text-slate-500 block uppercase tracking-wider">อีเมลมหาวิทยาลัยกรุงเทพ (@bu.ac.th) *</label>
+                <label className="text-[10px] font-black text-[#4C3575] block uppercase tracking-wider">อีเมลมหาวิทยาลัยกรุงเทพ (@bu.ac.th) *</label>
                 <input
                   type="email"
                   placeholder="เช่น somchai.t@bu.ac.th"
                   value={manualRegisterForm.email}
                   onChange={(e) => setManualRegisterForm({ ...manualRegisterForm, email: e.target.value })}
-                  className="w-full bg-white border border-[#E2E8F0] p-3 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] min-h-[40px] font-bold"
+                  className="w-full bg-white border border-[#DDD6FE] p-3 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[40px] font-bold"
                 />
               </div>
 
               {/* Department */}
               <div className="space-y-1">
-                <label className="text-[10px] font-black text-slate-500 block uppercase tracking-wider">หน่วยงาน / สังกัด *</label>
+                <label className="text-[10px] font-black text-[#4C3575] block uppercase tracking-wider">หน่วยงาน / สังกัด *</label>
                 <input
                   type="text"
                   placeholder="เช่น คณะเทคโนโลยีสารสนเทศและนวัตกรรม"
                   value={manualRegisterForm.department}
                   onChange={(e) => setManualRegisterForm({ ...manualRegisterForm, department: e.target.value })}
-                  className="w-full bg-white border border-[#E2E8F0] p-3 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] min-h-[40px] font-bold"
+                  className="w-full bg-white border border-[#DDD6FE] p-3 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[40px] font-bold"
                 />
               </div>
 
-              <div className="bg-[#F5F7FA] p-4 rounded-xl border border-[#E2E8F0] text-[11px] text-slate-700 leading-relaxed font-semibold">
-                🔔 <strong className="text-[#071A4B]">หมายเหตุสำคัญ:</strong> หลังจากบันทึกชื่อผู้เข้าอบรมแล้ว ระบบจะส่งอีเมลแจ้งยืนยันสิทธิ์ พร้อมส่งลิงก์ปฏิทิน Google Calendar นัดหมายสัมมนาไปหาบุคลากรคนดังกล่าวแบบอัตโนมัติทันที
+              {/* Pre-questions for Manual Registration */}
+              {(() => {
+                const manualCourse = courses.find(c => c.id === selectedCourseId);
+                if (!manualCourse?.requirePreQuestions || !manualCourse.preQuestions || manualCourse.preQuestions.length === 0) {
+                  return null;
+                }
+                return (
+                  <div className="bg-[#FFF7ED] border border-[#FED7AA] p-4 rounded-2xl space-y-3">
+                    <p className="text-[11px] font-extrabold text-[#9A3412]">
+                      📋 คำถามเพิ่มเติมก่อนลงทะเบียนของหลักสูตรนี้
+                    </p>
+                    {manualCourse.preQuestions.map((pq) => {
+                      const rawVal = manualPreAnswers[pq.id] || '';
+                      const normalizedLen = normalizePreAnswerText(rawVal).length;
+                      const isRequiredText = Boolean(pq.required && (pq.type === 'text' || pq.type === 'textarea'));
+                      const validation = isRequiredText ? validatePreAnswer(rawVal) : { isValid: true };
+                      const hasInteracted = rawVal.length > 0 || Boolean(manualPreTouched[pq.id]);
+                      const showError = isRequiredText && hasInteracted && !validation.isValid;
+                      const showValid = isRequiredText && validation.isValid;
+                      const borderCls = showError
+                        ? 'border-rose-500 ring-1 ring-rose-500/20 focus:border-rose-600'
+                        : showValid
+                        ? 'border-emerald-400 focus:border-emerald-500'
+                        : 'border-[#DDD6FE] focus:border-[#7C3AED]';
+
+                      return (
+                        <div key={pq.id} className="space-y-1">
+                          <label className="text-[10px] font-bold text-[#2E1F47] block">
+                            {pq.question} {pq.required && <span className="text-rose-600">*</span>}
+                          </label>
+                          {pq.type === 'text' && (
+                            <input
+                              type="text"
+                              value={rawVal}
+                              onChange={(e) => {
+                                setManualPreAnswers(prev => ({ ...prev, [pq.id]: e.target.value }));
+                                if (!manualPreTouched[pq.id]) {
+                                  setManualPreTouched(prev => ({ ...prev, [pq.id]: true }));
+                                }
+                              }}
+                              onBlur={() => setManualPreTouched(prev => ({ ...prev, [pq.id]: true }))}
+                              placeholder="ระบุคำตอบ (อย่างน้อย 11 ตัวอักษร)..."
+                              className={`w-full bg-white border p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none min-h-[38px] ${borderCls}`}
+                            />
+                          )}
+                          {pq.type === 'textarea' && (
+                            <textarea
+                              rows={2}
+                              value={rawVal}
+                              onChange={(e) => {
+                                setManualPreAnswers(prev => ({ ...prev, [pq.id]: e.target.value }));
+                                if (!manualPreTouched[pq.id]) {
+                                  setManualPreTouched(prev => ({ ...prev, [pq.id]: true }));
+                                }
+                              }}
+                              onBlur={() => setManualPreTouched(prev => ({ ...prev, [pq.id]: true }))}
+                              placeholder="ระบุคำตอบ (อย่างน้อย 11 ตัวอักษร)..."
+                              className={`w-full bg-white border p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none ${borderCls}`}
+                            />
+                          )}
+                          {pq.type === 'select' && (
+                            <select
+                              value={rawVal}
+                              onChange={(e) => setManualPreAnswers(prev => ({ ...prev, [pq.id]: e.target.value }))}
+                              className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
+                            >
+                              <option value="">-- เลือกคำตอบ --</option>
+                              {(pq.options || []).map((opt, oIdx) => (
+                                <option key={oIdx} value={opt}>{opt}</option>
+                              ))}
+                            </select>
+                          )}
+                          {isRequiredText && (
+                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                              <div className="min-h-[16px]">
+                                {showError && (
+                                  <p className="text-[10px] font-bold text-rose-600">{validation.error}</p>
+                                )}
+                              </div>
+                              <span className={`text-[10px] tabular-nums shrink-0 ${
+                                showError ? 'text-rose-600 font-bold' : showValid ? 'text-emerald-600 font-bold' : 'text-[#64748B]'
+                              }`}>
+                                {normalizedLen} / ขั้นต่ำ 11 ตัวอักษร
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              <div className="bg-[#F5F3FF] p-4 rounded-2xl border border-[#DDD6FE] text-[11px] text-[#4C3575] leading-relaxed font-semibold">
+                🔔 <strong className="text-[#2E1F47]">หมายเหตุสำคัญ:</strong> หลังจากบันทึกชื่อผู้เข้าอบรมแล้ว ระบบจะส่งอีเมลแจ้งยืนยันสิทธิ์ พร้อมส่งลิงก์ปฏิทิน Google Calendar นัดหมายสัมมนาไปหาบุคลากรคนดังกล่าวแบบอัตโนมัติทันที
               </div>
             </div>
 
-            <div className="p-6 bg-[#F5F7FA] border-t border-[#E2E8F0] flex gap-3">
+            <div className="p-6 bg-[#F5F3FF] border-t border-[#DDD6FE] flex gap-3">
               <button
                 type="button"
                 onClick={() => setShowManualRegisterModal(false)}
-                className="px-5 h-11 bg-white hover:bg-slate-50 border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] font-bold rounded-full text-xs transition flex items-center justify-center cursor-pointer"
+                className="px-5 h-11 bg-white hover:bg-[#FAF8F5] border border-[#DDD6FE] hover:border-[#7C3AED] text-[#2E1F47] font-bold rounded-full text-xs transition flex items-center justify-center cursor-pointer"
               >
                 ยกเลิก
               </button>
               <button
                 type="button"
                 onClick={handleSaveManualRegistration}
-                disabled={manualRegisterSubmitting}
-                className="flex-1 h-11 bg-[#F97316] hover:bg-[#EA580C] disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold px-5 rounded-full text-xs transition flex items-center justify-between gap-2 cursor-pointer shadow-sm"
+                disabled={
+                  manualRegisterSubmitting ||
+                  Boolean((() => {
+                    const manualCourse = courses.find(c => c.id === selectedCourseId);
+                    return manualCourse?.requirePreQuestions && manualCourse.preQuestions?.some((q) => {
+                      if (!q.required) return false;
+                      const ans = manualPreAnswers[q.id] || '';
+                      return q.type === 'text' || q.type === 'textarea'
+                        ? !validatePreAnswer(ans).isValid
+                        : !ans.trim();
+                    });
+                  })())
+                }
+                className="flex-1 h-11 bg-[#EA580C] hover:bg-[#C2410C] disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white font-bold px-5 rounded-full text-xs transition flex items-center justify-between gap-2 cursor-pointer shadow-sm"
               >
                 <span>{manualRegisterSubmitting ? 'กำลังจัดส่งและลงทะเบียน...' : 'ลงทะเบียนและส่งอีเมลยืนยัน'}</span>
-                <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                   <ArrowRight className="h-3.5 w-3.5" />
                 </span>
               </button>
@@ -11038,29 +12655,29 @@ export default function AdminPortal({
 
       {/* 1. SEND REMINDER EMAIL MODAL */}
       {showReminderModal && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#E2E8F0] flex flex-col">
-            <div className="p-6 bg-[#F5F7FA] border-b border-[#E2E8F0] flex justify-between items-start gap-3 shrink-0">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#DDD6FE] flex flex-col">
+            <div className="p-6 bg-[#F5F3FF] border-b border-[#DDD6FE] flex justify-between items-start gap-3 shrink-0">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                   <Mail className="h-5 w-5" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">
                     LD Reminder Campaign
                   </span>
-                  <h3 className="text-base font-extrabold text-[#071A4B] mt-0.5 leading-snug">
+                  <h3 className="text-base font-extrabold text-[#2E1F47] mt-0.5 leading-snug">
                     ส่งอีเมลแจ้งเตือนผู้ลงทะเบียนหลักสูตร
                   </h3>
                 </div>
               </div>
-              <button onClick={() => setShowReminderModal(false)} className="text-slate-400 hover:text-[#071A4B] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
+              <button onClick={() => setShowReminderModal(false)} className="text-[#64748B] hover:text-[#2E1F47] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
             </div>
 
             <div className="p-6 space-y-4 flex-1 min-h-0 overflow-y-auto overscroll-contain">
               {(() => {
                 const selCourse = courses.find(c => c.id === selectedCourseId);
-                const allRegs = registrations.filter(r => r.courseId === selectedCourseId);
+                const allRegs = genuineRegistrations.filter(r => r.courseId === selectedCourseId && isAttendingRegistration(r));
                 const checkedCount = Object.keys(selectedRegIds).length;
                 const finalRecipients = checkedCount > 0 
                   ? allRegs.filter(r => selectedRegIds[r.id]) 
@@ -11068,23 +12685,23 @@ export default function AdminPortal({
 
                 return (
                   <>
-                    <div className="bg-[#F5F7FA] p-4 rounded-xl border border-[#E2E8F0] text-xs text-slate-700 space-y-1.5 leading-relaxed tabular-nums">
-                      <p><strong className="text-[#071A4B]">ประเภทการคัดกรอง:</strong> {checkedCount > 0 ? `ส่งแบบเจาะจงเฉพาะผู้เลือก (${checkedCount} คน)` : `ส่งตามผลลัพธ์คัดกรองทั้งหมด (${finalRecipients.length} คน)`}</p>
-                      <p><strong className="text-[#071A4B]">หลักสูตรต้นทาง:</strong> {selCourse?.title}</p>
-                      <p><strong className="text-[#071A4B]">วิทยากรผู้สอน:</strong> {selCourse?.speaker}</p>
+                    <div className="bg-[#FAF8F5] p-4 rounded-2xl border border-[#DDD6FE] text-xs text-[#4C3575] space-y-1.5 leading-relaxed tabular-nums">
+                      <p><strong className="text-[#2E1F47]">ประเภทการคัดกรอง:</strong> {checkedCount > 0 ? `ส่งแบบเจาะจงเฉพาะผู้เลือก (${checkedCount} คน)` : `ส่งตามผลลัพธ์คัดกรองทั้งหมด (${finalRecipients.length} คน)`}</p>
+                      <p><strong className="text-[#2E1F47]">หลักสูตรต้นทาง:</strong> {selCourse?.title}</p>
+                      <p><strong className="text-[#2E1F47]">วิทยากรผู้สอน:</strong> {selCourse?.speaker}</p>
                     </div>
 
                     {/* Modal Send Type Toggle */}
                     <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-500 block">รูปแบบการจัดส่ง (Email Dispatch Method) *</label>
-                      <div className="grid grid-cols-2 gap-2 bg-[#F5F7FA] p-1 rounded-xl border border-[#E2E8F0]">
+                      <label className="text-[10px] font-bold text-[#4C3575] block">รูปแบบการจัดส่ง (Email Dispatch Method) *</label>
+                      <div className="grid grid-cols-2 gap-2 bg-[#F5F3FF] p-1 rounded-2xl border border-[#DDD6FE]">
                         <button
                           type="button"
                           onClick={() => setModalSendType('individual')}
-                          className={`py-1.5 px-2 rounded-lg text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                          className={`py-1.5 px-2 rounded-xl text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                             modalSendType === 'individual'
-                              ? 'bg-[#071A4B] text-white shadow-xs'
-                              : 'text-slate-600 hover:text-[#071A4B] hover:bg-white'
+                              ? 'bg-[#7C3AED] text-white shadow-xs'
+                              : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-white'
                           }`}
                         >
                           <span className="truncate">✉️ ส่งแยกรายบุคคล</span>
@@ -11093,10 +12710,10 @@ export default function AdminPortal({
                         <button
                           type="button"
                           onClick={() => setModalSendType('group_to')}
-                          className={`py-1.5 px-2 rounded-lg text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                          className={`py-1.5 px-2 rounded-xl text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                             modalSendType === 'group_to'
-                              ? 'bg-[#071A4B] text-white shadow-xs'
-                              : 'text-slate-600 hover:text-[#071A4B] hover:bg-white'
+                              ? 'bg-[#7C3AED] text-white shadow-xs'
+                              : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-white'
                           }`}
                         >
                           <span className="truncate">📬 ส่งกลุ่ม To ทุกคน</span>
@@ -11107,10 +12724,10 @@ export default function AdminPortal({
 
                     {/* CC Admin Toggle */}
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between p-2.5 bg-[#F5F7FA] rounded-xl border border-[#E2E8F0]">
+                      <div className="flex items-center justify-between p-2.5 bg-[#FAF8F5] rounded-2xl border border-[#DDD6FE]">
                         <div className="space-y-0.5">
-                          <span className="text-[11px] font-semibold text-[#071A4B] block">สำเนาถึงผู้ดูแลระบบ (CC to Admin)</span>
-                          <span className="text-[9px] text-slate-500 block">ส่งสำเนาอีเมลนี้เพื่อใช้เก็บหลักฐาน</span>
+                          <span className="text-[11px] font-semibold text-[#2E1F47] block">สำเนาถึงผู้ดูแลระบบ (CC to Admin)</span>
+                          <span className="text-[9px] text-[#64748B] block">ส่งสำเนาอีเมลนี้เพื่อใช้เก็บหลักฐาน</span>
                         </div>
                         <label className="relative inline-flex items-center cursor-pointer select-none">
                           <input
@@ -11125,21 +12742,21 @@ export default function AdminPortal({
                             }}
                             className="sr-only peer"
                           />
-                          <div className="w-9 h-5 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#F97316]"></div>
+                          <div className="w-9 h-5 bg-[#E9E4F5] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-[#DDD6FE] after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#EA580C]"></div>
                         </label>
                       </div>
 
                       {modalCcAdmin && (
-                        <div className="p-2.5 bg-[#F5F7FA] border border-[#E2E8F0] rounded-xl space-y-2 max-h-36 overflow-y-auto animate-fadeIn">
-                          <p className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">เลือกรายชื่อผู้รับ CC (Admins to CC):</p>
+                        <div className="p-2.5 bg-[#FAF8F5] border border-[#DDD6FE] rounded-2xl space-y-2 max-h-36 overflow-y-auto animate-fadeIn">
+                          <p className="text-[9px] font-bold text-[#4C3575] uppercase tracking-wider">เลือกรายชื่อผู้รับ CC (Admins to CC):</p>
                           {adminsList.length === 0 ? (
-                            <p className="text-[10px] text-slate-400 italic">ไม่พบรายชื่อแอดมินในระบบ</p>
+                            <p className="text-[10px] text-[#64748B] italic">ไม่พบรายชื่อแอดมินในระบบ</p>
                           ) : (
                             <div className="space-y-1">
                               {adminsList.map(adm => {
                                 const isCurrentUser = adm.email.toLowerCase() === (userEmail || '').toLowerCase();
                                 return (
-                                  <label key={adm.email} className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer hover:bg-slate-100 p-0.5 rounded transition-colors">
+                                  <label key={adm.email} className="flex items-center gap-1.5 text-[11px] text-[#4C3575] cursor-pointer hover:bg-[#F5F3FF] p-0.5 rounded transition-colors">
                                     <input
                                       type="checkbox"
                                       checked={modalCcEmails.includes(adm.email.toLowerCase())}
@@ -11151,10 +12768,10 @@ export default function AdminPortal({
                                           setModalCcEmails(prev => prev.filter(em => em !== email));
                                         }
                                       }}
-                                      className="rounded text-[#EA580C] focus:ring-[#EA580C] h-3 w-3 border-slate-300"
+                                      className="rounded text-[#EA580C] focus:ring-[#EA580C] h-3 w-3 border-[#DDD6FE]"
                                     />
                                     <span className="truncate">
-                                      <strong>{adm.name}</strong> <span className="text-slate-400 font-mono text-[9px]">({adm.email})</span> {isCurrentUser && <span className="ml-1 text-[9px] px-1 bg-orange-100 text-[#EA580C] font-bold rounded">คุณ</span>}
+                                      <strong className="text-[#2E1F47]">{adm.name}</strong> <span className="text-[#64748B] font-mono text-[9px]">({adm.email})</span> {isCurrentUser && <span className="ml-1 text-[9px] px-1 bg-[#FFF4EC] text-[#EA580C] font-bold rounded">คุณ</span>}
                                     </span>
                                   </label>
                                 );
@@ -11166,30 +12783,30 @@ export default function AdminPortal({
                     </div>
 
                     <div className="space-y-2">
-                      <label className="text-xs font-extrabold text-[#071A4B] block">หัวเรื่องอีเมล (Email Subject)</label>
+                      <label className="text-xs font-extrabold text-[#2E1F47] block">หัวเรื่องอีเมล (Email Subject)</label>
                       <input
                         type="text"
                         value={modalEmailSubject}
                         onChange={(e) => setModalEmailSubject(e.target.value)}
-                        className="w-full text-xs text-[#071A4B] border border-[#E2E8F0] p-3 rounded-xl focus:border-[#071A4B] focus:ring-0 focus:outline-none font-bold"
+                        className="w-full text-xs text-[#2E1F47] bg-[#FAF8F5] border border-[#DDD6FE] p-3 rounded-xl focus:border-[#7C3AED] focus:ring-0 focus:outline-none font-bold"
                       />
                     </div>
 
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
-                        <label className="text-xs font-extrabold text-[#071A4B] block">พิมพ์ใจความแจ้งเตือนสำคัญ (รองรับตัวแปรอัตโนมัติ)</label>
-                        <div className="flex items-center gap-1 bg-[#F5F7FA] p-0.5 rounded-full border border-[#E2E8F0] text-[10px]">
+                        <label className="text-xs font-extrabold text-[#2E1F47] block">พิมพ์ใจความแจ้งเตือนสำคัญ (รองรับตัวแปรอัตโนมัติ)</label>
+                        <div className="flex items-center gap-1 bg-[#F5F3FF] p-0.5 rounded-full border border-[#DDD6FE] text-[10px]">
                           <button
                             type="button"
                             onClick={() => setModalViewTab('editor')}
-                            className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${modalViewTab === 'editor' ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                            className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${modalViewTab === 'editor' ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                           >
                             ✏️ เขียนเนื้อหา
                           </button>
                           <button
                             type="button"
                             onClick={() => setModalViewTab('preview')}
-                            className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${modalViewTab === 'preview' ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                            className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${modalViewTab === 'preview' ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                           >
                             👁️ ตัวอย่างก่อนส่ง
                           </button>
@@ -11208,26 +12825,26 @@ export default function AdminPortal({
                             placeholder="พิมพ์ข้อความแจ้งเตือนก่อนเข้าอบรมที่นี่..."
                           />
                           <ImageToHtmlHelper onInsert={(htmlImg) => setModalEmailMessage(prev => prev + "\n" + htmlImg + "\n")} />
-                          <p className="text-[10px] text-slate-500 font-medium">
+                          <p className="text-[10px] text-[#64748B] font-medium">
                             * ระบบดำเนินการเปลี่ยนค่าหัวข้ออัตโนมัติ: <code className="text-[#EA580C] font-bold">{`{course_title}`}</code>, <code className="text-[#EA580C] font-bold">{`{date_time}`}</code>, <code className="text-[#EA580C] font-bold">{`{location}`}</code>, <code className="text-[#EA580C] font-bold">{`{speaker}`}</code>, <code className="text-[#EA580C] font-bold">{`{register_link}`}</code>
                           </p>
-                          <div className="mt-1.5 bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-[10px] text-slate-600 space-y-1 leading-normal">
-                            <p className="font-bold text-[#071A4B]">🖼️ วิธีใส่รูปภาพในการแจ้งเตือน:</p>
-                            <p>1. แทรกรูปโปสเตอร์คอร์สนี้อัตโนมัติ: พิมพ์ <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold border border-[#E2E8F0]">{`{course_poster}`}</code> ลงในข้อความได้เลยค่ะ</p>
-                            <p>2. ใส่รูปภาพจากเว็บไซต์ภายนอกด้วย HTML: <code className="text-[#071A4B] bg-white px-1 py-0.5 rounded font-mono border border-[#E2E8F0]">{`<img src="ลิงก์รูปภาพของคุณ" style="max-width:100%; border-radius:8px;"/>`}</code></p>
+                          <div className="mt-1.5 bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-[10px] text-[#4C3575] space-y-1 leading-normal">
+                            <p className="font-bold text-[#2E1F47]">🖼️ วิธีใส่รูปภาพในการแจ้งเตือน:</p>
+                            <p>1. แทรกรูปโปสเตอร์คอร์สนี้อัตโนมัติ: พิมพ์ <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold border border-[#E9E4F5]">{`{course_poster}`}</code> ลงในข้อความได้เลยค่ะ</p>
+                            <p>2. ใส่รูปภาพจากเว็บไซต์ภายนอกด้วย HTML: <code className="text-[#2E1F47] bg-white px-1 py-0.5 rounded font-mono border border-[#E9E4F5]">{`<img src="ลิงก์รูปภาพของคุณ" style="max-width:100%; border-radius:8px;"/>`}</code></p>
                           </div>
                         </>
                       ) : (
-                        <div className="border border-[#E2E8F0] rounded-xl max-h-[55vh] overflow-y-auto overflow-x-hidden overscroll-contain shadow-xs bg-white p-4 space-y-3 font-sans">
-                          <div className="bg-[#071A4B] text-white p-3 rounded-xl text-center border-b-2 border-b-[#F97316]">
+                        <div className="border border-[#DDD6FE] rounded-2xl max-h-[55vh] overflow-y-auto overflow-x-hidden overscroll-contain shadow-xs bg-white p-4 space-y-3 font-sans">
+                          <div className="bg-gradient-to-br from-[#F5F3FF] via-white to-[#FFF4EC] text-[#2E1F47] p-3.5 rounded-2xl text-center border-b-2 border-b-[#FB923C]">
                             <h4 className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#EA580C]">Bangkok University</h4>
-                            <h3 className="text-sm font-extrabold">สำนักมาตรฐานคุณภาพการศึกษา</h3>
+                            <h3 className="text-sm font-extrabold text-[#2E1F47]">สำนักมาตรฐานคุณภาพการศึกษา</h3>
                           </div>
-                          <div className="text-xs text-slate-600 font-bold border-b border-[#E2E8F0] pb-1.5">
+                          <div className="text-xs text-[#4C3575] font-bold border-b border-[#E9E4F5] pb-1.5">
                             เรื่อง: {modalEmailSubject.replace('{course_title}', selCourse?.title || '')}
                           </div>
                           <div 
-                            className="text-xs text-[#071A4B] leading-relaxed [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:max-w-full"
+                            className="text-xs text-[#2E1F47] leading-relaxed [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:max-w-full"
                             style={{
                               fontSize: emailTextFontSize,
                               textAlign: emailTextAlign,
@@ -11267,10 +12884,10 @@ export default function AdminPortal({
                         }
                       }}
                       disabled={sendingBulkEmail || !modalEmailSubject.trim() || !modalEmailMessage.trim()}
-                      className="w-full h-12 bg-[#F97316] hover:bg-[#EA580C] disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold px-5 rounded-full text-xs flex items-center justify-between gap-2 shadow-sm cursor-pointer tabular-nums"
+                      className="w-full h-12 bg-[#EA580C] hover:bg-[#C2410C] disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold px-5 rounded-full text-xs flex items-center justify-between gap-2 shadow-sm cursor-pointer tabular-nums"
                     >
                       <span>{sendingBulkEmail ? 'กำลังดำเนินการส่งสารเช็คอินกล่องขาเข้า...' : `สั่งจ่ายเมลกลุ่มแจ้งเตือนจริงถึง (${finalRecipients.length} คน) ทันที`}</span>
-                      <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                      <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                         <ArrowRight className="h-3.5 w-3.5" />
                       </span>
                     </button>
@@ -11284,29 +12901,29 @@ export default function AdminPortal({
 
       {/* 2. SEND EVALUATION EMAIL MODAL */}
       {showEvaluationModal && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#E2E8F0] flex flex-col">
-            <div className="p-6 bg-[#F5F7FA] border-b border-[#E2E8F0] flex justify-between items-start gap-3 shrink-0">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#DDD6FE] flex flex-col">
+            <div className="p-6 bg-[#F5F3FF] border-b border-[#DDD6FE] flex justify-between items-start gap-3 shrink-0">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                   <FileSpreadsheet className="h-5 w-5" />
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-emerald-600 block">
+                  <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-emerald-700 block">
                     LD Satisfaction Survey Launcher
                   </span>
-                  <h3 className="text-base font-extrabold text-[#071A4B] mt-0.5 leading-snug">
+                  <h3 className="text-base font-extrabold text-[#2E1F47] mt-0.5 leading-snug">
                     ส่งแบบสำรวจความพึงพอใจการอบรมขยายผล
                   </h3>
                 </div>
               </div>
-              <button onClick={() => setShowEvaluationModal(false)} className="text-slate-400 hover:text-[#071A4B] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
+              <button onClick={() => setShowEvaluationModal(false)} className="text-[#64748B] hover:text-[#2E1F47] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
             </div>
 
             <div className="p-6 space-y-4 flex-1 min-h-0 overflow-y-auto overscroll-contain">
               {(() => {
                 const selCourse = courses.find(c => c.id === selectedCourseId);
-                const checkedOnly = registrations.filter(r => r.courseId === selectedCourseId && r.checkedIn);
+                const checkedOnly = genuineRegistrations.filter(r => r.courseId === selectedCourseId && r.checkedIn && isAttendingRegistration(r));
                 const selectedCount = Object.keys(selectedRegIds).length;
                 const finalRecipients = selectedCount > 0 
                   ? checkedOnly.filter(r => selectedRegIds[r.id]) 
@@ -11314,22 +12931,22 @@ export default function AdminPortal({
 
                 return (
                   <>
-                    <div className="bg-[#F5F7FA] p-4 rounded-xl border border-[#E2E8F0] text-xs text-slate-700 space-y-1.5 leading-relaxed tabular-nums">
-                      <p><strong className="text-[#071A4B]">เป้าหมายจัดส่ง:</strong> {selectedCount > 0 ? `ผู้เลือกและเช็คอินแล้ว (${selectedCount} คน)` : `ผู้เช็คอินสำเร็จทั้งหมด (${checkedOnly.length} คน)`}</p>
-                      <p><strong className="text-[#071A4B]">หลักสูตรประเมิน:</strong> {selCourse?.title}</p>
+                    <div className="bg-[#FAF8F5] p-4 rounded-2xl border border-[#DDD6FE] text-xs text-[#4C3575] space-y-1.5 leading-relaxed tabular-nums">
+                      <p><strong className="text-[#2E1F47]">เป้าหมายจัดส่ง:</strong> {selectedCount > 0 ? `ผู้เลือกและเช็คอินแล้ว (${selectedCount} คน)` : `ผู้เช็คอินสำเร็จทั้งหมด (${checkedOnly.length} คน)`}</p>
+                      <p><strong className="text-[#2E1F47]">หลักสูตรประเมิน:</strong> {selCourse?.title}</p>
                     </div>
 
                     {/* Modal Send Type Toggle */}
                     <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-500 block">รูปแบบการจัดส่ง (Email Dispatch Method) *</label>
-                      <div className="grid grid-cols-2 gap-2 bg-[#F5F7FA] p-1 rounded-xl border border-[#E2E8F0]">
+                      <label className="text-[10px] font-bold text-[#4C3575] block">รูปแบบการจัดส่ง (Email Dispatch Method) *</label>
+                      <div className="grid grid-cols-2 gap-2 bg-[#F5F3FF] p-1 rounded-2xl border border-[#DDD6FE]">
                         <button
                           type="button"
                           onClick={() => setModalSendType('individual')}
-                          className={`py-1.5 px-2 rounded-lg text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                          className={`py-1.5 px-2 rounded-xl text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                             modalSendType === 'individual'
-                              ? 'bg-[#071A4B] text-white shadow-xs'
-                              : 'text-slate-600 hover:text-[#071A4B] hover:bg-white'
+                              ? 'bg-[#7C3AED] text-white shadow-xs'
+                              : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-white'
                           }`}
                         >
                           <span className="truncate">✉️ ส่งแยกรายบุคคล</span>
@@ -11338,10 +12955,10 @@ export default function AdminPortal({
                         <button
                           type="button"
                           onClick={() => setModalSendType('group_to')}
-                          className={`py-1.5 px-2 rounded-lg text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                          className={`py-1.5 px-2 rounded-xl text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                             modalSendType === 'group_to'
-                              ? 'bg-[#071A4B] text-white shadow-xs'
-                              : 'text-slate-600 hover:text-[#071A4B] hover:bg-white'
+                              ? 'bg-[#7C3AED] text-white shadow-xs'
+                              : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-white'
                           }`}
                         >
                           <span className="truncate">📬 ส่งกลุ่ม To ทุกคน</span>
@@ -11352,10 +12969,10 @@ export default function AdminPortal({
 
                     {/* CC Admin Toggle */}
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between p-2.5 bg-[#F5F7FA] rounded-xl border border-[#E2E8F0]">
+                      <div className="flex items-center justify-between p-2.5 bg-[#FAF8F5] rounded-2xl border border-[#DDD6FE]">
                         <div className="space-y-0.5">
-                          <span className="text-[11px] font-semibold text-[#071A4B] block">สำเนาถึงผู้ดูแลระบบ (CC to Admin)</span>
-                          <span className="text-[9px] text-slate-500 block">ส่งสำเนาอีเมลนี้เพื่อใช้เก็บหลักฐาน</span>
+                          <span className="text-[11px] font-semibold text-[#2E1F47] block">สำเนาถึงผู้ดูแลระบบ (CC to Admin)</span>
+                          <span className="text-[9px] text-[#64748B] block">ส่งสำเนาอีเมลนี้เพื่อใช้เก็บหลักฐาน</span>
                         </div>
                         <label className="relative inline-flex items-center cursor-pointer select-none">
                           <input
@@ -11370,21 +12987,21 @@ export default function AdminPortal({
                             }}
                             className="sr-only peer"
                           />
-                          <div className="w-9 h-5 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#F97316]"></div>
+                          <div className="w-9 h-5 bg-[#E9E4F5] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-[#DDD6FE] after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#EA580C]"></div>
                         </label>
                       </div>
 
                       {modalCcAdmin && (
-                        <div className="p-2.5 bg-[#F5F7FA] border border-[#E2E8F0] rounded-xl space-y-2 max-h-36 overflow-y-auto animate-fadeIn">
-                          <p className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">เลือกรายชื่อผู้รับ CC (Admins to CC):</p>
+                        <div className="p-2.5 bg-[#FAF8F5] border border-[#DDD6FE] rounded-2xl space-y-2 max-h-36 overflow-y-auto animate-fadeIn">
+                          <p className="text-[9px] font-bold text-[#4C3575] uppercase tracking-wider">เลือกรายชื่อผู้รับ CC (Admins to CC):</p>
                           {adminsList.length === 0 ? (
-                            <p className="text-[10px] text-slate-400 italic">ไม่พบรายชื่อแอดมินในระบบ</p>
+                            <p className="text-[10px] text-[#64748B] italic">ไม่พบรายชื่อแอดมินในระบบ</p>
                           ) : (
                             <div className="space-y-1">
                               {adminsList.map(adm => {
                                 const isCurrentUser = adm.email.toLowerCase() === (userEmail || '').toLowerCase();
                                 return (
-                                  <label key={adm.email} className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer hover:bg-slate-100 p-0.5 rounded transition-colors">
+                                  <label key={adm.email} className="flex items-center gap-1.5 text-[11px] text-[#4C3575] cursor-pointer hover:bg-[#F5F3FF] p-0.5 rounded transition-colors">
                                     <input
                                       type="checkbox"
                                       checked={modalCcEmails.includes(adm.email.toLowerCase())}
@@ -11396,10 +13013,10 @@ export default function AdminPortal({
                                           setModalCcEmails(prev => prev.filter(em => em !== email));
                                         }
                                       }}
-                                      className="rounded text-[#EA580C] focus:ring-[#EA580C] h-3 w-3 border-slate-300"
+                                      className="rounded text-[#EA580C] focus:ring-[#EA580C] h-3 w-3 border-[#DDD6FE]"
                                     />
                                     <span className="truncate">
-                                      <strong>{adm.name}</strong> <span className="text-slate-400 font-mono text-[9px]">({adm.email})</span> {isCurrentUser && <span className="ml-1 text-[9px] px-1 bg-emerald-100 text-emerald-700 font-bold rounded">คุณ</span>}
+                                      <strong className="text-[#2E1F47]">{adm.name}</strong> <span className="text-[#64748B] font-mono text-[9px]">({adm.email})</span> {isCurrentUser && <span className="ml-1 text-[9px] px-1 bg-emerald-100 text-emerald-700 font-bold rounded">คุณ</span>}
                                     </span>
                                   </label>
                                 );
@@ -11411,30 +13028,30 @@ export default function AdminPortal({
                     </div>
 
                     <div className="space-y-2">
-                      <label className="text-xs font-extrabold text-[#071A4B] block">หัวเรื่องจดหมายสากล (Email Subject)</label>
+                      <label className="text-xs font-extrabold text-[#2E1F47] block">หัวเรื่องจดหมายสากล (Email Subject)</label>
                       <input
                         type="text"
                         value={modalEmailSubject}
                         onChange={(e) => setModalEmailSubject(e.target.value)}
-                        className="w-full text-xs text-[#071A4B] border border-[#E2E8F0] p-3 rounded-xl focus:border-[#071A4B] focus:ring-0 focus:outline-none font-bold"
+                        className="w-full text-xs text-[#2E1F47] bg-[#FAF8F5] border border-[#DDD6FE] p-3 rounded-xl focus:border-[#7C3AED] focus:ring-0 focus:outline-none font-bold"
                       />
                     </div>
 
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
-                        <label className="text-xs font-extrabold text-[#071A4B] block">เนื้อหาจดหมายเรียนเชิญช่วยตอบประเมินผล</label>
-                        <div className="flex items-center gap-1 bg-[#F5F7FA] p-0.5 rounded-full border border-[#E2E8F0] text-[10px]">
+                        <label className="text-xs font-extrabold text-[#2E1F47] block">เนื้อหาจดหมายเรียนเชิญช่วยตอบประเมินผล</label>
+                        <div className="flex items-center gap-1 bg-[#F5F3FF] p-0.5 rounded-full border border-[#DDD6FE] text-[10px]">
                           <button
                             type="button"
                             onClick={() => setModalViewTab('editor')}
-                            className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${modalViewTab === 'editor' ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                            className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${modalViewTab === 'editor' ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                           >
                             ✏️ เขียนเนื้อหา
                           </button>
                           <button
                             type="button"
                             onClick={() => setModalViewTab('preview')}
-                            className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${modalViewTab === 'preview' ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                            className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${modalViewTab === 'preview' ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                           >
                             👁️ ตัวอย่างก่อนส่ง
                           </button>
@@ -11453,26 +13070,26 @@ export default function AdminPortal({
                             placeholder="พิมพ์ข้อความเชิญตอบแบบประเมินที่นี่..."
                           />
                           <ImageToHtmlHelper onInsert={(htmlImg) => setModalEmailMessage(prev => prev + "\n" + htmlImg + "\n")} />
-                          <p className="text-[10px] text-slate-500 font-medium leading-normal">
+                          <p className="text-[10px] text-[#64748B] font-medium leading-normal">
                             * ระบบแทรกลิงก์รายบุคคลอัตโนมัติ: <code className="text-[#EA580C] font-bold">{`👉 {course_id} & {email}`}</code> ซึ่งเชื่อมโยงโดยตรงเข้าหน้าเพจกรอกคะแนนความพึงพอใจและ comment feedback คืนสถาบัน
                           </p>
-                          <div className="mt-1.5 bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-[10px] text-slate-600 space-y-1 leading-normal">
-                            <p className="font-bold text-[#071A4B]">🖼️ วิธีใส่รูปภาพในการแจ้งเตือน:</p>
-                            <p>1. แทรกรูปโปสเตอร์คอร์สนี้อัตโนมัติ: พิมพ์ <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold border border-[#E2E8F0]">{`{course_poster}`}</code> ลงในข้อความได้เลยค่ะ</p>
-                            <p>2. ใส่รูปภาพจากเว็บไซต์ภายนอกด้วย HTML: <code className="text-[#071A4B] bg-white px-1 py-0.5 rounded font-mono border border-[#E2E8F0]">{`<img src="ลิงก์รูปภาพของคุณ" style="max-width:100%; border-radius:8px;"/>`}</code></p>
+                          <div className="mt-1.5 bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-[10px] text-[#4C3575] space-y-1 leading-normal">
+                            <p className="font-bold text-[#2E1F47]">🖼️ วิธีใส่รูปภาพในการแจ้งเตือน:</p>
+                            <p>1. แทรกรูปโปสเตอร์คอร์สนี้อัตโนมัติ: พิมพ์ <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold border border-[#E9E4F5]">{`{course_poster}`}</code> ลงในข้อความได้เลยค่ะ</p>
+                            <p>2. ใส่รูปภาพจากเว็บไซต์ภายนอกด้วย HTML: <code className="text-[#2E1F47] bg-white px-1 py-0.5 rounded font-mono border border-[#E9E4F5]">{`<img src="ลิงก์รูปภาพของคุณ" style="max-width:100%; border-radius:8px;"/>`}</code></p>
                           </div>
                         </>
                       ) : (
-                        <div className="border border-[#E2E8F0] rounded-xl max-h-[55vh] overflow-y-auto overflow-x-hidden overscroll-contain shadow-xs bg-white p-4 space-y-3 font-sans">
-                          <div className="bg-[#071A4B] text-white p-3 rounded-xl text-center border-b-4 border-emerald-500">
-                            <h4 className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-400">Bangkok University</h4>
-                            <h3 className="text-sm font-extrabold">สำนักมาตรฐานคุณภาพการศึกษา</h3>
+                        <div className="border border-[#DDD6FE] rounded-2xl max-h-[55vh] overflow-y-auto overflow-x-hidden overscroll-contain shadow-xs bg-white p-4 space-y-3 font-sans">
+                          <div className="bg-gradient-to-br from-[#F5F3FF] via-white to-[#ECFDF5] text-[#2E1F47] p-3.5 rounded-2xl text-center border-b-2 border-emerald-500">
+                            <h4 className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-700">Bangkok University</h4>
+                            <h3 className="text-sm font-extrabold text-[#2E1F47]">สำนักมาตรฐานคุณภาพการศึกษา</h3>
                           </div>
-                          <div className="text-xs text-slate-600 font-bold border-b border-[#E2E8F0] pb-1.5">
+                          <div className="text-xs text-[#4C3575] font-bold border-b border-[#E9E4F5] pb-1.5">
                             เรื่อง: {modalEmailSubject.replace('{course_title}', selCourse?.title || '')}
                           </div>
                           <div 
-                            className="text-xs text-[#071A4B] leading-relaxed [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:max-w-full"
+                            className="text-xs text-[#2E1F47] leading-relaxed [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:max-w-full"
                             style={{
                               fontSize: emailTextFontSize,
                               textAlign: emailTextAlign,
@@ -11512,10 +13129,10 @@ export default function AdminPortal({
                         }
                       }}
                       disabled={sendingBulkEmail || !modalEmailSubject.trim() || !modalEmailMessage.trim()}
-                      className="w-full h-12 bg-[#F97316] hover:bg-[#EA580C] disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold px-5 rounded-full text-xs flex items-center justify-between gap-2 shadow-sm cursor-pointer tabular-nums"
+                      className="w-full h-12 bg-[#EA580C] hover:bg-[#C2410C] disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold px-5 rounded-full text-xs flex items-center justify-between gap-2 shadow-sm cursor-pointer tabular-nums"
                     >
                       <span>{sendingBulkEmail ? 'กำลังทรานสมิตส่งแบบประเมินเข้าระบบ...' : `สั่งยิงเมลแบบฟอร์มประเมินผู้ใช้ (${finalRecipients.length} คน) ทันที`}</span>
-                      <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                      <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                         <ArrowRight className="h-3.5 w-3.5" />
                       </span>
                     </button>
@@ -11529,29 +13146,29 @@ export default function AdminPortal({
 
       {/* 3. SEND CERTIFICATE EMAIL MODAL */}
       {showCertificateModal && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#E2E8F0] flex flex-col">
-            <div className="p-6 bg-[#F5F7FA] border-b border-[#E2E8F0] flex justify-between items-start gap-3 shrink-0">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#DDD6FE] flex flex-col">
+            <div className="p-6 bg-[#F5F3FF] border-b border-[#DDD6FE] flex justify-between items-start gap-3 shrink-0">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                   <Award className="h-5 w-5" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">
                     LD Certification Dispatcher
                   </span>
-                  <h3 className="text-base font-extrabold text-[#071A4B] mt-0.5 leading-snug">
+                  <h3 className="text-base font-extrabold text-[#2E1F47] mt-0.5 leading-snug">
                     จัดส่งภาพจำลองและเกียรติบัตรรับรองสัมพันธภาพ
                   </h3>
                 </div>
               </div>
-              <button onClick={() => setShowCertificateModal(false)} className="text-slate-400 hover:text-[#071A4B] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
+              <button onClick={() => setShowCertificateModal(false)} className="text-[#64748B] hover:text-[#2E1F47] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
             </div>
 
             <div className="p-6 space-y-4 flex-1 min-h-0 overflow-y-auto overscroll-contain">
               {(() => {
                 const selCourse = courses.find(c => c.id === selectedCourseId);
-                const isCheckedOnly = registrations.filter(r => r.courseId === selectedCourseId && r.checkedIn);
+                const isCheckedOnly = genuineRegistrations.filter(r => r.courseId === selectedCourseId && r.checkedIn && isAttendingRegistration(r));
                 const selectedCount = Object.keys(selectedRegIds).length;
                 const finalRecipients = selectedCount > 0 
                   ? isCheckedOnly.filter(r => selectedRegIds[r.id]) 
@@ -11559,22 +13176,22 @@ export default function AdminPortal({
 
                 return (
                   <>
-                    <div className="bg-[#F5F7FA] p-4 rounded-xl border border-[#E2E8F0] text-xs text-slate-700 space-y-1.5 leading-relaxed tabular-nums">
-                      <p><strong className="text-[#071A4B]">กลุ่มส่งผล (เช็คอินแล้วเท่านั้น):</strong> {selectedCount > 0 ? `ผู้ร่วมที่เจาะจงเฉพาะตัวเลือก (${selectedCount} คน)` : `ผู้เช็คอินจริงทุกคน (${isCheckedOnly.length} คน)`}</p>
-                      <p><strong className="text-[#071A4B]">โครงการศึกษาอบรมสัมมนา:</strong> {selCourse?.title}</p>
+                    <div className="bg-[#FAF8F5] p-4 rounded-2xl border border-[#DDD6FE] text-xs text-[#4C3575] space-y-1.5 leading-relaxed tabular-nums">
+                      <p><strong className="text-[#2E1F47]">กลุ่มส่งผล (เช็คอินแล้วเท่านั้น):</strong> {selectedCount > 0 ? `ผู้ร่วมที่เจาะจงเฉพาะตัวเลือก (${selectedCount} คน)` : `ผู้เช็คอินจริงทุกคน (${isCheckedOnly.length} คน)`}</p>
+                      <p><strong className="text-[#2E1F47]">โครงการศึกษาอบรมสัมมนา:</strong> {selCourse?.title}</p>
                     </div>
 
                     {/* Modal Send Type Toggle */}
                     <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-500 block">รูปแบบการจัดส่ง (Email Dispatch Method) *</label>
-                      <div className="grid grid-cols-2 gap-2 bg-[#F5F7FA] p-1 rounded-xl border border-[#E2E8F0]">
+                      <label className="text-[10px] font-bold text-[#4C3575] block">รูปแบบการจัดส่ง (Email Dispatch Method) *</label>
+                      <div className="grid grid-cols-2 gap-2 bg-[#F5F3FF] p-1 rounded-2xl border border-[#DDD6FE]">
                         <button
                           type="button"
                           onClick={() => setModalSendType('individual')}
-                          className={`py-1.5 px-2 rounded-lg text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                          className={`py-1.5 px-2 rounded-xl text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                             modalSendType === 'individual'
-                              ? 'bg-[#071A4B] text-white shadow-xs'
-                              : 'text-slate-600 hover:text-[#071A4B] hover:bg-white'
+                              ? 'bg-[#7C3AED] text-white shadow-xs'
+                              : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-white'
                           }`}
                         >
                           <span className="truncate">✉️ ส่งแยกรายบุคคล</span>
@@ -11583,10 +13200,10 @@ export default function AdminPortal({
                         <button
                           type="button"
                           onClick={() => setModalSendType('group_to')}
-                          className={`py-1.5 px-2 rounded-lg text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                          className={`py-1.5 px-2 rounded-xl text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                             modalSendType === 'group_to'
-                              ? 'bg-[#071A4B] text-white shadow-xs'
-                              : 'text-slate-600 hover:text-[#071A4B] hover:bg-white'
+                              ? 'bg-[#7C3AED] text-white shadow-xs'
+                              : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-white'
                           }`}
                         >
                           <span className="truncate">📬 ส่งกลุ่ม To ทุกคน</span>
@@ -11597,10 +13214,10 @@ export default function AdminPortal({
 
                     {/* CC Admin Toggle */}
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between p-2.5 bg-[#F5F7FA] rounded-xl border border-[#E2E8F0]">
+                      <div className="flex items-center justify-between p-2.5 bg-[#FAF8F5] rounded-2xl border border-[#DDD6FE]">
                         <div className="space-y-0.5">
-                          <span className="text-[11px] font-semibold text-[#071A4B] block">สำเนาถึงผู้ดูแลระบบ (CC to Admin)</span>
-                          <span className="text-[9px] text-slate-500 block">ส่งสำเนาอีเมลนี้เพื่อใช้เก็บหลักฐาน</span>
+                          <span className="text-[11px] font-semibold text-[#2E1F47] block">สำเนาถึงผู้ดูแลระบบ (CC to Admin)</span>
+                          <span className="text-[9px] text-[#64748B] block">ส่งสำเนาอีเมลนี้เพื่อใช้เก็บหลักฐาน</span>
                         </div>
                         <label className="relative inline-flex items-center cursor-pointer select-none">
                           <input
@@ -11615,21 +13232,21 @@ export default function AdminPortal({
                             }}
                             className="sr-only peer"
                           />
-                          <div className="w-9 h-5 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#F97316]"></div>
+                          <div className="w-9 h-5 bg-[#E9E4F5] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-[#DDD6FE] after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#EA580C]"></div>
                         </label>
                       </div>
 
                       {modalCcAdmin && (
-                        <div className="p-2.5 bg-[#F5F7FA] border border-[#E2E8F0] rounded-xl space-y-2 max-h-36 overflow-y-auto animate-fadeIn">
-                          <p className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">เลือกรายชื่อผู้รับ CC (Admins to CC):</p>
+                        <div className="p-2.5 bg-[#FAF8F5] border border-[#DDD6FE] rounded-2xl space-y-2 max-h-36 overflow-y-auto animate-fadeIn">
+                          <p className="text-[9px] font-bold text-[#4C3575] uppercase tracking-wider">เลือกรายชื่อผู้รับ CC (Admins to CC):</p>
                           {adminsList.length === 0 ? (
-                            <p className="text-[10px] text-slate-400 italic">ไม่พบรายชื่อแอดมินในระบบ</p>
+                            <p className="text-[10px] text-[#64748B] italic">ไม่พบรายชื่อแอดมินในระบบ</p>
                           ) : (
                             <div className="space-y-1">
                               {adminsList.map(adm => {
                                 const isCurrentUser = adm.email.toLowerCase() === (userEmail || '').toLowerCase();
                                 return (
-                                  <label key={adm.email} className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer hover:bg-slate-100 p-0.5 rounded transition-colors">
+                                  <label key={adm.email} className="flex items-center gap-1.5 text-[11px] text-[#4C3575] cursor-pointer hover:bg-[#F5F3FF] p-0.5 rounded transition-colors">
                                     <input
                                       type="checkbox"
                                       checked={modalCcEmails.includes(adm.email.toLowerCase())}
@@ -11641,10 +13258,10 @@ export default function AdminPortal({
                                           setModalCcEmails(prev => prev.filter(em => em !== email));
                                         }
                                       }}
-                                      className="rounded text-[#EA580C] focus:ring-[#EA580C] h-3 w-3 border-slate-300"
+                                      className="rounded text-[#EA580C] focus:ring-[#EA580C] h-3 w-3 border-[#DDD6FE]"
                                     />
                                     <span className="truncate">
-                                      <strong>{adm.name}</strong> <span className="text-slate-400 font-mono text-[9px]">({adm.email})</span> {isCurrentUser && <span className="ml-1 text-[9px] px-1 bg-orange-100 text-[#EA580C] font-bold rounded">คุณ</span>}
+                                      <strong className="text-[#2E1F47]">{adm.name}</strong> <span className="text-[#64748B] font-mono text-[9px]">({adm.email})</span> {isCurrentUser && <span className="ml-1 text-[9px] px-1 bg-[#FFF4EC] text-[#EA580C] font-bold rounded">คุณ</span>}
                                     </span>
                                   </label>
                                 );
@@ -11656,17 +13273,17 @@ export default function AdminPortal({
                     </div>
 
                     <div className="space-y-2">
-                      <label className="text-xs font-extrabold text-[#071A4B] block">ความสำคัญหัวข้อ (Email Subject)</label>
+                      <label className="text-xs font-extrabold text-[#2E1F47] block">ความสำคัญหัวข้อ (Email Subject)</label>
                       <input
                         type="text"
                         value={modalEmailSubject}
                         onChange={(e) => setModalEmailSubject(e.target.value)}
-                        className="w-full text-xs text-[#071A4B] border border-[#E2E8F0] p-3 rounded-xl focus:border-[#071A4B] focus:ring-0 focus:outline-none font-bold"
+                        className="w-full text-xs text-[#2E1F47] bg-[#FAF8F5] border border-[#DDD6FE] p-3 rounded-xl focus:border-[#7C3AED] focus:ring-0 focus:outline-none font-bold"
                       />
                     </div>
 
                     <div className="space-y-2">
-                      <label className="text-xs font-extrabold text-[#071A4B] block">พิมพ์คำอวยพรร่วมแสดงความยินดีประดับเว็บบอร์ด</label>
+                      <label className="text-xs font-extrabold text-[#2E1F47] block">พิมพ์คำอวยพรร่วมแสดงความยินดีประดับเว็บบอร์ด</label>
                       <VisualHtmlEditor
                         value={modalEmailMessage}
                         onChange={setModalEmailMessage}
@@ -11677,13 +13294,13 @@ export default function AdminPortal({
                         placeholder="พิมพ์คำอวยพรและข้อความแจ้งรับเกียรติบัตรที่นี่..."
                       />
                       <ImageToHtmlHelper onInsert={(htmlImg) => setModalEmailMessage(prev => prev + "\n" + htmlImg + "\n")} />
-                      <p className="text-[10px] text-slate-500 font-medium leading-normal">
+                      <p className="text-[10px] text-[#64748B] font-medium leading-normal">
                         * ระบบจัดทำลิ้งก์ดาวน์โหลดและภาพเกียรติบัตรสลักชื่อเฉพาะรายให้โดยอัตโนมัติ: <code className="text-[#EA580C] font-semibold">{`🎓 {learner_certificate_link}`}</code> ด้วยเทคโนโลยีการเจนภาพจากฝั่งผู้ใช้
                       </p>
-                      <div className="mt-1.5 bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-[10px] text-slate-600 space-y-1 leading-normal">
-                        <p className="font-bold text-[#071A4B]">🖼️ วิธีใส่รูปภาพในการแจ้งเตือน:</p>
-                        <p>1. แทรกรูปโปสเตอร์คอร์สนี้อัตโนมัติ: พิมพ์ <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold border border-[#E2E8F0]">{`{course_poster}`}</code> ลงในข้อความได้เลยค่ะ</p>
-                        <p>2. ใส่รูปภาพจากเว็บไซต์ภายนอกด้วย HTML: <code className="text-[#071A4B] bg-white px-1 py-0.5 rounded font-mono border border-[#E2E8F0]">{`<img src="ลิงก์รูปภาพของคุณ" style="max-width:100%; border-radius:8px;"/>`}</code></p>
+                      <div className="mt-1.5 bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-[10px] text-[#4C3575] space-y-1 leading-normal">
+                        <p className="font-bold text-[#2E1F47]">🖼️ วิธีใส่รูปภาพในการแจ้งเตือน:</p>
+                        <p>1. แทรกรูปโปสเตอร์คอร์สนี้อัตโนมัติ: พิมพ์ <code className="text-[#EA580C] bg-white px-1 py-0.5 rounded font-mono font-bold border border-[#E9E4F5]">{`{course_poster}`}</code> ลงในข้อความได้เลยค่ะ</p>
+                        <p>2. ใส่รูปภาพจากเว็บไซต์ภายนอกด้วย HTML: <code className="text-[#2E1F47] bg-white px-1 py-0.5 rounded font-mono border border-[#E9E4F5]">{`<img src="ลิงก์รูปภาพของคุณ" style="max-width:100%; border-radius:8px;"/>`}</code></p>
                       </div>
                     </div>
 
@@ -11702,10 +13319,10 @@ export default function AdminPortal({
                         }
                       }}
                       disabled={sendingBulkEmail || !modalEmailSubject.trim() || !modalEmailMessage.trim()}
-                      className="w-full h-12 bg-[#F97316] hover:bg-[#EA580C] disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold px-5 rounded-full text-xs flex items-center justify-between gap-2 shadow-sm cursor-pointer tabular-nums"
+                      className="w-full h-12 bg-[#EA580C] hover:bg-[#C2410C] disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold px-5 rounded-full text-xs flex items-center justify-between gap-2 shadow-sm cursor-pointer tabular-nums"
                     >
                       <span>{sendingBulkEmail ? 'กำลังคอมไพล์สัญชาติและจัดส่งใบเกียรติบัตร...' : `ปล่อยเมลและแนบใบประกาศนียบัตรกลุ่ม (${finalRecipients.length} คน) ทันที`}</span>
-                      <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                      <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                         <ArrowRight className="h-3.5 w-3.5" />
                       </span>
                     </button>
@@ -11719,43 +13336,43 @@ export default function AdminPortal({
 
       {/* BULK EMAIL COMPOSER MODAL */}
       {showBulkEmailModal && selectedCourseForEmail && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#E2E8F0] flex flex-col">
-            <div className="p-6 bg-[#F5F7FA] border-b border-[#E2E8F0] flex justify-between items-start gap-3 shrink-0">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-hidden shadow-2xl border border-[#DDD6FE] flex flex-col">
+            <div className="p-6 bg-[#F5F3FF] border-b border-[#DDD6FE] flex justify-between items-start gap-3 shrink-0">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                   <Send className="h-5 w-5" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">
                     Bulk Section Email Announcement
                   </span>
-                  <h3 className="text-base font-extrabold text-[#071A4B] mt-0.5 leading-snug">
+                  <h3 className="text-base font-extrabold text-[#2E1F47] mt-0.5 leading-snug">
                     ส่งอีเมลประกาศถึงผู้ลงทะเบียนหลักสูตรอบรมทั้งหมด
                   </h3>
                 </div>
               </div>
-              <button onClick={() => { setShowBulkEmailModal(false); setSelectedCourseForEmail(null); }} className="text-slate-400 hover:text-[#071A4B] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
+              <button onClick={() => { setShowBulkEmailModal(false); setSelectedCourseForEmail(null); }} className="text-[#64748B] hover:text-[#2E1F47] p-2 text-lg font-bold min-h-[44px] cursor-pointer">✕</button>
             </div>
 
             <div className="p-6 space-y-4 flex-1 min-h-0 overflow-y-auto overscroll-contain">
-              <div className="bg-[#F5F7FA] p-4 rounded-xl border border-[#E2E8F0] text-xs text-slate-700 space-y-1 tabular-nums">
-                <p><strong className="text-[#071A4B]">หัวข้อหลักสูตร:</strong> {selectedCourseForEmail.title}</p>
-                <p><strong className="text-[#071A4B]">วิทยากรหลัก:</strong> {selectedCourseForEmail.speaker}</p>
-                <p><strong className="text-[#071A4B]">ผู้จะได้รับสาร:</strong> คนทั้งหมดที่ลงทะเบียนรอบนี้ ({registrations.filter(r => r.courseId === selectedCourseForEmail.id).length} บัญชี @bu.ac.th)</p>
+              <div className="bg-[#FAF8F5] p-4 rounded-2xl border border-[#DDD6FE] text-xs text-[#4C3575] space-y-1 tabular-nums">
+                <p><strong className="text-[#2E1F47]">หัวข้อหลักสูตร:</strong> {selectedCourseForEmail.title}</p>
+                <p><strong className="text-[#2E1F47]">วิทยากรหลัก:</strong> {selectedCourseForEmail.speaker}</p>
+                <p><strong className="text-[#2E1F47]">ผู้จะได้รับสาร:</strong> คนทั้งหมดที่ลงทะเบียนเข้าร่วมรอบนี้ ({genuineRegistrations.filter(r => r.courseId === selectedCourseForEmail.id && isAttendingRegistration(r)).length} บัญชี @bu.ac.th)</p>
               </div>
 
               {/* Bulk Send Type Toggle */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-slate-500 block">รูปแบบการจัดส่ง (Email Dispatch Method) *</label>
-                <div className="grid grid-cols-2 gap-2 bg-[#F5F7FA] p-1 rounded-xl border border-[#E2E8F0]">
+                <label className="text-[10px] font-bold text-[#4C3575] block">รูปแบบการจัดส่ง (Email Dispatch Method) *</label>
+                <div className="grid grid-cols-2 gap-2 bg-[#F5F3FF] p-1 rounded-2xl border border-[#DDD6FE]">
                   <button
                     type="button"
                     onClick={() => setBulkSendType('individual')}
-                    className={`py-1.5 px-2 rounded-lg text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                    className={`py-1.5 px-2 rounded-xl text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                       bulkSendType === 'individual'
-                        ? 'bg-[#071A4B] text-white shadow-xs'
-                        : 'text-slate-600 hover:text-[#071A4B] hover:bg-white'
+                        ? 'bg-[#7C3AED] text-white shadow-xs'
+                        : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-white'
                     }`}
                   >
                     <span className="truncate">✉️ ส่งแยกรายบุคคล</span>
@@ -11764,10 +13381,10 @@ export default function AdminPortal({
                   <button
                     type="button"
                     onClick={() => setBulkSendType('group_to')}
-                    className={`py-1.5 px-2 rounded-lg text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                    className={`py-1.5 px-2 rounded-xl text-center text-[11px] font-bold transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                       bulkSendType === 'group_to'
-                        ? 'bg-[#071A4B] text-white shadow-xs'
-                        : 'text-slate-600 hover:text-[#071A4B] hover:bg-white'
+                        ? 'bg-[#7C3AED] text-white shadow-xs'
+                        : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-white'
                     }`}
                   >
                     <span className="truncate">📬 ส่งกลุ่ม To ทุกคน</span>
@@ -11778,10 +13395,10 @@ export default function AdminPortal({
 
               {/* CC Admin Toggle */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between p-2.5 bg-[#F5F7FA] rounded-xl border border-[#E2E8F0]">
+                <div className="flex items-center justify-between p-2.5 bg-[#FAF8F5] rounded-2xl border border-[#DDD6FE]">
                   <div className="space-y-0.5">
-                    <span className="text-[11px] font-semibold text-[#071A4B] block">สำเนาถึงผู้ดูแลระบบ (CC to Admin)</span>
-                    <span className="text-[9px] text-slate-500 block">ส่งสำเนาอีเมลนี้เพื่อใช้เก็บหลักฐาน</span>
+                    <span className="text-[11px] font-semibold text-[#2E1F47] block">สำเนาถึงผู้ดูแลระบบ (CC to Admin)</span>
+                    <span className="text-[9px] text-[#64748B] block">ส่งสำเนาอีเมลนี้เพื่อใช้เก็บหลักฐาน</span>
                   </div>
                   <label className="relative inline-flex items-center cursor-pointer select-none">
                     <input
@@ -11796,21 +13413,21 @@ export default function AdminPortal({
                       }}
                       className="sr-only peer"
                     />
-                    <div className="w-9 h-5 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#F97316]"></div>
+                    <div className="w-9 h-5 bg-[#E9E4F5] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-[#DDD6FE] after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#EA580C]"></div>
                   </label>
                 </div>
 
                 {bulkCcAdmin && (
-                  <div className="p-2.5 bg-[#F5F7FA] border border-[#E2E8F0] rounded-xl space-y-2 max-h-36 overflow-y-auto animate-fadeIn">
-                    <p className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">เลือกรายชื่อผู้รับ CC (Admins to CC):</p>
+                  <div className="p-2.5 bg-[#FAF8F5] border border-[#DDD6FE] rounded-2xl space-y-2 max-h-36 overflow-y-auto animate-fadeIn">
+                    <p className="text-[9px] font-bold text-[#4C3575] uppercase tracking-wider">เลือกรายชื่อผู้รับ CC (Admins to CC):</p>
                     {adminsList.length === 0 ? (
-                      <p className="text-[10px] text-slate-400 italic">ไม่พบรายชื่อแอดมินในระบบ</p>
+                      <p className="text-[10px] text-[#64748B] italic">ไม่พบรายชื่อแอดมินในระบบ</p>
                     ) : (
                       <div className="space-y-1">
                         {adminsList.map(adm => {
                           const isCurrentUser = adm.email.toLowerCase() === (userEmail || '').toLowerCase();
                           return (
-                            <label key={adm.email} className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer hover:bg-slate-100 p-0.5 rounded transition-colors">
+                            <label key={adm.email} className="flex items-center gap-1.5 text-[11px] text-[#4C3575] cursor-pointer hover:bg-[#F5F3FF] p-0.5 rounded transition-colors">
                               <input
                                 type="checkbox"
                                 checked={bulkCcEmails.includes(adm.email.toLowerCase())}
@@ -11822,10 +13439,10 @@ export default function AdminPortal({
                                     setBulkCcEmails(prev => prev.filter(em => em !== email));
                                   }
                                 }}
-                                className="rounded text-[#EA580C] focus:ring-[#EA580C] h-3 w-3 border-slate-300"
+                                className="rounded text-[#EA580C] focus:ring-[#EA580C] h-3 w-3 border-[#DDD6FE]"
                               />
                               <span className="truncate">
-                                <strong>{adm.name}</strong> <span className="text-slate-400 font-mono text-[9px]">({adm.email})</span> {isCurrentUser && <span className="ml-1 text-[9px] px-1 bg-orange-100 text-[#EA580C] font-bold rounded">คุณ</span>}
+                                <strong className="text-[#2E1F47]">{adm.name}</strong> <span className="text-[#64748B] font-mono text-[9px]">({adm.email})</span> {isCurrentUser && <span className="ml-1 text-[9px] px-1 bg-[#FFF4EC] text-[#EA580C] font-bold rounded">คุณ</span>}
                               </span>
                             </label>
                           );
@@ -11838,19 +13455,19 @@ export default function AdminPortal({
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-[#071A4B]">พิมพ์เนื้อหาข่าวสารเอกสาร หรือ ลิงก์ดาวน์โหลดไดรฟ์</label>
-                  <div className="flex items-center gap-1 bg-[#F5F7FA] p-0.5 rounded-full border border-[#E2E8F0] text-[10px]">
+                  <label className="text-xs font-bold text-[#2E1F47]">พิมพ์เนื้อหาข่าวสารเอกสาร หรือ ลิงก์ดาวน์โหลดไดรฟ์</label>
+                  <div className="flex items-center gap-1 bg-[#F5F3FF] p-0.5 rounded-full border border-[#DDD6FE] text-[10px]">
                     <button
                       type="button"
                       onClick={() => setBulkViewTab('editor')}
-                      className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${bulkViewTab === 'editor' ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                      className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${bulkViewTab === 'editor' ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                     >
                       ✏️ เขียนเนื้อหา
                     </button>
                     <button
                       type="button"
                       onClick={() => setBulkViewTab('preview')}
-                      className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${bulkViewTab === 'preview' ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                      className={`px-2.5 py-0.5 rounded-full font-bold transition cursor-pointer ${bulkViewTab === 'preview' ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                     >
                       👁️ ตัวอย่างก่อนส่ง
                     </button>
@@ -11871,16 +13488,16 @@ export default function AdminPortal({
                     />
                   </>
                 ) : (
-                  <div className="border border-[#E2E8F0] rounded-xl max-h-[55vh] overflow-y-auto overflow-x-hidden overscroll-contain shadow-xs bg-white p-4 space-y-3 font-sans">
-                    <div className="bg-[#071A4B] text-white p-3 rounded-xl text-center border-b-2 border-b-[#F97316]">
+                  <div className="border border-[#DDD6FE] rounded-2xl max-h-[55vh] overflow-y-auto overflow-x-hidden overscroll-contain shadow-xs bg-white p-4 space-y-3 font-sans">
+                    <div className="bg-gradient-to-br from-[#F5F3FF] via-white to-[#FFF4EC] text-[#2E1F47] p-3.5 rounded-2xl text-center border-b-2 border-b-[#FB923C]">
                       <h4 className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#EA580C]">Bangkok University</h4>
-                      <h3 className="text-sm font-extrabold">สำนักมาตรฐานคุณภาพการศึกษา</h3>
+                      <h3 className="text-sm font-extrabold text-[#2E1F47]">สำนักมาตรฐานคุณภาพการศึกษา</h3>
                     </div>
-                    <div className="text-xs text-slate-600 font-bold border-b border-[#E2E8F0] pb-1.5">
+                    <div className="text-xs text-[#4C3575] font-bold border-b border-[#E9E4F5] pb-1.5">
                       เรื่อง: 📣 ข่าวสาร/เอกสารส่งต่อสำคัญจากหลักสูตร: {selectedCourseForEmail.title}
                     </div>
                     <div 
-                      className="text-xs text-[#071A4B] leading-relaxed [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:max-w-full"
+                      className="text-xs text-[#2E1F47] leading-relaxed [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:max-w-full"
                       style={{
                         fontSize: emailTextFontSize,
                         textAlign: emailTextAlign,
@@ -11901,11 +13518,11 @@ export default function AdminPortal({
               <button
                 onClick={handleSendBulkEmail}
                 disabled={sendingBulkEmail || !bulkEmailMessage.trim()}
-                className="w-full h-12 bg-[#F97316] hover:bg-[#EA580C] disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold px-5 rounded-full text-xs flex items-center justify-between gap-2 shadow-sm cursor-pointer"
+                className="w-full h-12 bg-[#EA580C] hover:bg-[#C2410C] disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold px-5 rounded-full text-xs flex items-center justify-between gap-2 shadow-sm cursor-pointer"
                 id="btn-trigger-bulk-email-dispatcher"
               >
                 <span>{sendingBulkEmail ? 'กำลังเตรียมการจัดส่งสาร...' : 'สั่งส่งเมลกลุ่มถึงผู้มีรายชื่อทันที'}</span>
-                <span className="w-7 h-7 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                   <ArrowRight className="h-3.5 w-3.5" />
                 </span>
               </button>
@@ -11916,30 +13533,30 @@ export default function AdminPortal({
 
       {/* CAMPAIGN RECIPIENTS PREVIEW MODAL */}
       {showCampaignRecipientsModal && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-5xl w-full max-h-[92vh] overflow-hidden shadow-2xl border border-[#E2E8F0] flex flex-col">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-5xl w-full max-h-[92vh] overflow-hidden shadow-2xl border border-[#DDD6FE] flex flex-col">
             
             {/* Header */}
-            <div className="p-6 bg-[#F5F7FA] border-b border-[#E2E8F0] flex justify-between items-start gap-3">
+            <div className="p-6 bg-[#F5F3FF] border-b border-[#DDD6FE] flex justify-between items-start gap-3">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                   <Users className="h-5 w-5" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">
                     Recipient Management Board
                   </span>
-                  <h3 className="text-base font-extrabold text-[#071A4B] mt-0.5 leading-snug tabular-nums">
+                  <h3 className="text-base font-extrabold text-[#2E1F47] mt-0.5 leading-snug tabular-nums">
                     ตรวจสอบ แก้ไข และเพิ่ม/ลบ รายชื่อผู้รับจดหมายเชิญ ({getCampaignRecipients().length} รายการ)
                   </h3>
-                  <p className="text-xs text-slate-500 mt-1">
+                  <p className="text-xs text-[#64748B] mt-1">
                     ตรวจสอบความถูกต้องของรายชื่อ ตำแหน่ง สังกัด และอีเมลของกลุ่มเป้าหมาย คุณสามารถแก้ไข หรือเพิ่ม/ลบรายชื่อผู้รับได้อย่างอิสระก่อนกดจัดส่งจริงค่ะ
                   </p>
                 </div>
               </div>
               <button 
                 onClick={() => { setShowCampaignRecipientsModal(false); setCampaignRecipientsSearch(''); setShowAddPanel(false); }} 
-                className="text-slate-400 hover:text-[#071A4B] p-2 text-lg font-bold min-h-[44px] cursor-pointer"
+                className="text-[#64748B] hover:text-[#2E1F47] p-2 text-lg font-bold min-h-[44px] cursor-pointer"
               >
                 ✕
               </button>
@@ -11950,16 +13567,16 @@ export default function AdminPortal({
               
               {/* Add & Filter Control Bar */}
               <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#F5F7FA] p-2 rounded-xl border border-[#E2E8F0]">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAF8F5] p-2 rounded-2xl border border-[#DDD6FE]">
                   <div className="flex items-center gap-1.5 text-xs font-bold tabular-nums">
-                    <span className="text-slate-500 text-[11px] px-1">แสดง:</span>
+                    <span className="text-[#64748B] text-[11px] px-1">แสดง:</span>
                     <button
                       type="button"
                       onClick={() => setRecipientsFilterEmailStatus('all')}
                       className={`px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer ${
                         recipientsFilterEmailStatus === 'all'
-                          ? 'bg-[#071A4B] text-white shadow-xs'
-                          : 'bg-white border border-[#E2E8F0] text-slate-600 hover:border-[#071A4B] hover:text-[#071A4B]'
+                          ? 'bg-[#7C3AED] text-white shadow-xs'
+                          : 'bg-white border border-[#DDD6FE] text-[#4C3575] hover:border-[#7C3AED] hover:text-[#2E1F47]'
                       }`}
                     >
                       ทั้งหมด ({getCampaignRecipients().length})
@@ -11970,7 +13587,7 @@ export default function AdminPortal({
                       className={`px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer ${
                         recipientsFilterEmailStatus === 'valid'
                           ? 'bg-emerald-600 text-white shadow-xs'
-                          : 'bg-white border border-[#E2E8F0] text-slate-600 hover:border-emerald-600 hover:text-emerald-700'
+                          : 'bg-white border border-[#DDD6FE] text-[#4C3575] hover:border-emerald-600 hover:text-emerald-700'
                       }`}
                     >
                       มีอีเมลพร้อมส่ง ({getCampaignRecipients().filter(r => r.email && r.email.trim().includes('@')).length})
@@ -11983,7 +13600,7 @@ export default function AdminPortal({
                           ? 'bg-rose-600 text-white shadow-xs'
                           : getCampaignRecipients().some(r => !r.email || !r.email.trim().includes('@'))
                           ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 font-bold'
-                          : 'bg-white border border-[#E2E8F0] text-slate-400 hover:text-slate-700'
+                          : 'bg-white border border-[#DDD6FE] text-[#64748B] hover:text-[#2E1F47]'
                       }`}
                     >
                       {getCampaignRecipients().some(r => !r.email || !r.email.trim().includes('@')) && <span>⚠️</span>}
@@ -12009,13 +13626,13 @@ export default function AdminPortal({
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
                   {/* Search Bar */}
                   <div className="relative md:col-span-8">
-                    <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                    <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]" />
                     <input
                       type="text"
                       placeholder="ค้นหาชื่อ, รหัส, ตำแหน่ง, คณะ หรือ อีเมล ในกลุ่มผู้รับปัจจุบัน..."
                       value={campaignRecipientsSearch}
                       onChange={(e) => setCampaignRecipientsSearch(e.target.value)}
-                      className="w-full bg-[#F5F7FA] border border-[#E2E8F0] pl-10 pr-4 py-2.5 rounded-full text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B]"
+                      className="w-full bg-[#FAF8F5] border border-[#DDD6FE] pl-10 pr-4 py-2.5 rounded-full text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
 
@@ -12025,8 +13642,8 @@ export default function AdminPortal({
                     onClick={() => setShowAddPanel(!showAddPanel)}
                     className={`md:col-span-4 h-10 px-4 rounded-full text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
                       showAddPanel 
-                        ? 'bg-[#071A4B] text-white' 
-                        : 'bg-[#F97316] hover:bg-[#EA580C] text-white shadow-xs'
+                        ? 'bg-[#7C3AED] text-white' 
+                        : 'bg-[#EA580C] hover:bg-[#C2410C] text-white shadow-xs'
                     }`}
                   >
                     <PlusCircle className="h-4 w-4" />
@@ -12037,27 +13654,27 @@ export default function AdminPortal({
 
               {/* Add Recipients Panel (Expandable) */}
               {showAddPanel && (
-                <div className="p-4 bg-[#F5F7FA] border border-[#E2E8F0] rounded-2xl grid grid-cols-1 lg:grid-cols-2 gap-6 animate-in fade-in duration-150">
+                <div className="p-4 bg-[#FAF8F5] border border-[#DDD6FE] rounded-2xl grid grid-cols-1 lg:grid-cols-2 gap-6 animate-in fade-in duration-150">
                   
                   {/* Left Column: Search & Add from Database */}
                   <div className="space-y-2">
-                    <h4 className="text-xs font-bold text-[#071A4B] flex items-center gap-1.5">
+                    <h4 className="text-xs font-bold text-[#2E1F47] flex items-center gap-1.5">
                       <Search className="h-3.5 w-3.5 text-[#EA580C]" />
                       <span>วิธีที่ 1: ค้นหาจากฐานข้อมูลและคลิกเลือกเพื่อเพิ่ม</span>
                     </h4>
                     <div className="relative">
-                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#64748B]" />
                       <input
                         type="text"
                         placeholder="พิมพ์เพื่อค้นหาพนักงานที่จะเพิ่ม..."
                         value={modalSearchQuery}
                         onChange={(e) => setModalSearchQuery(e.target.value)}
-                        className="w-full bg-white border border-[#E2E8F0] pl-8 pr-3 py-1.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B]"
+                        className="w-full bg-white border border-[#DDD6FE] pl-8 pr-3 py-1.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                       />
                     </div>
 
                     {modalSearchQuery.trim().length > 0 && (
-                      <div className="border border-[#E2E8F0] rounded-xl max-h-36 overflow-y-auto bg-white shadow-xs divide-y divide-[#E2E8F0]">
+                      <div className="border border-[#DDD6FE] rounded-xl max-h-36 overflow-y-auto bg-white shadow-xs divide-y divide-[#E9E4F5]">
                         {(() => {
                           const query = modalSearchQuery.toLowerCase().trim();
                           const matches = personnel.filter(p => 
@@ -12069,16 +13686,16 @@ export default function AdminPortal({
                           ).slice(0, 5);
 
                           if (matches.length === 0) {
-                            return <div className="p-2 text-xs text-slate-400 text-center">ไม่พบผลลัพธ์ข้อมูลบุคลากร</div>;
+                            return <div className="p-2 text-xs text-[#64748B] text-center">ไม่พบผลลัพธ์ข้อมูลบุคลากร</div>;
                           }
 
                           return matches.map(person => {
                             const isAdded = campaignCustomRecipients.some(cr => cr.id === person.id);
                             return (
-                              <div key={person.id} className="p-2 flex items-center justify-between hover:bg-[#F5F7FA] transition text-xs">
+                              <div key={person.id} className="p-2 flex items-center justify-between hover:bg-[#FAF8F5] transition text-xs">
                                 <div className="text-left pr-2 overflow-hidden">
-                                  <div className="font-bold text-[#071A4B] truncate">{person.name}</div>
-                                  <div className="text-[10px] text-slate-500 font-mono truncate tabular-nums">
+                                  <div className="font-bold text-[#2E1F47] truncate">{person.name}</div>
+                                  <div className="text-[10px] text-[#64748B] font-mono truncate tabular-nums">
                                     {person.id} • {person.position} • {person.department}
                                   </div>
                                 </div>
@@ -12094,7 +13711,7 @@ export default function AdminPortal({
                                   className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold transition shrink-0 cursor-pointer ${
                                     isAdded 
                                       ? 'bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100' 
-                                      : 'bg-orange-50 text-[#EA580C] border border-orange-200 hover:bg-orange-100'
+                                      : 'bg-[#FFF4EC] text-[#EA580C] border border-[#FED7AA] hover:bg-[#FFEDD5]'
                                   }`}
                                 >
                                   {isAdded ? 'ลบออก' : 'เลือกเพิ่ม'}
@@ -12108,8 +13725,8 @@ export default function AdminPortal({
                   </div>
 
                   {/* Right Column: Manual Form Addition */}
-                  <div className="space-y-2 border-t lg:border-t-0 lg:border-l border-[#E2E8F0] lg:pl-6 pt-3 lg:pt-0">
-                    <h4 className="text-xs font-bold text-[#071A4B] flex items-center gap-1.5">
+                  <div className="space-y-2 border-t lg:border-t-0 lg:border-l border-[#DDD6FE] lg:pl-6 pt-3 lg:pt-0">
+                    <h4 className="text-xs font-bold text-[#2E1F47] flex items-center gap-1.5">
                       <Plus className="h-3.5 w-3.5 text-[#EA580C]" />
                       <span>วิธีที่ 2: กรอกข้อมูลเอง (แบบแมนนวล / ผู้รับภายนอก)</span>
                     </h4>
@@ -12120,35 +13737,35 @@ export default function AdminPortal({
                         placeholder="ชื่อ-นามสกุล *"
                         value={manualAddName}
                         onChange={(e) => setManualAddName(e.target.value)}
-                        className="bg-white border border-[#E2E8F0] px-2.5 py-1.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B]"
+                        className="bg-white border border-[#DDD6FE] px-2.5 py-1.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                       />
                       <input
                         type="email"
                         placeholder="อีเมลผู้รับ *"
                         value={manualAddEmail}
                         onChange={(e) => setManualAddEmail(e.target.value)}
-                        className="bg-white border border-[#E2E8F0] px-2.5 py-1.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B]"
+                        className="bg-white border border-[#DDD6FE] px-2.5 py-1.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                       />
                       <input
                         type="text"
                         placeholder="รหัสพนักงาน (ถ้ามี)"
                         value={manualAddId}
                         onChange={(e) => setManualAddId(e.target.value)}
-                        className="bg-white border border-[#E2E8F0] px-2.5 py-1.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] font-mono"
+                        className="bg-white border border-[#DDD6FE] px-2.5 py-1.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] font-mono"
                       />
                       <input
                         type="text"
                         placeholder="ตำแหน่ง (เช่น คณบดี)"
                         value={manualAddPos}
                         onChange={(e) => setManualAddPos(e.target.value)}
-                        className="bg-white border border-[#E2E8F0] px-2.5 py-1.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B]"
+                        className="bg-white border border-[#DDD6FE] px-2.5 py-1.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                       />
                       <input
                         type="text"
                         placeholder="หน่วยงาน/คณะ"
                         value={manualAddDept}
                         onChange={(e) => setManualAddDept(e.target.value)}
-                        className="bg-white border border-[#E2E8F0] px-2.5 py-1.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] col-span-2"
+                        className="bg-white border border-[#DDD6FE] px-2.5 py-1.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] col-span-2"
                       />
                     </div>
                     <div className="flex justify-end pt-1">
@@ -12176,7 +13793,7 @@ export default function AdminPortal({
                           setManualAddDept('');
                           setManualAddPos('');
                         }}
-                        className="bg-[#071A4B] hover:bg-[#0D2566] text-white text-[10px] font-bold px-3.5 py-1.5 rounded-full transition cursor-pointer"
+                        className="bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[10px] font-bold px-3.5 py-1.5 rounded-full transition cursor-pointer"
                       >
                         + เพิ่มรายชื่อนี้
                       </button>
@@ -12186,10 +13803,10 @@ export default function AdminPortal({
               )}
 
               {/* Scrollable Recipient Table Wrapper */}
-              <div className="flex-1 overflow-auto border border-[#E2E8F0] rounded-2xl bg-white">
-                <table className="w-full border-collapse text-left text-xs text-slate-600">
-                  <thead className="bg-[#F5F7FA] sticky top-0 z-10 border-b border-[#E2E8F0]">
-                    <tr className="text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+              <div className="flex-1 overflow-auto border border-[#E9E4F5] rounded-2xl bg-white">
+                <table className="w-full border-collapse text-left text-xs text-[#4C3575]">
+                  <thead className="bg-[#F5F3FF] sticky top-0 z-10 border-b border-[#E9E4F5]">
+                    <tr className="text-[#4C3575] font-bold uppercase tracking-wider text-[10px]">
                       <th className="py-3 px-4 w-12 text-center">ที่</th>
                       <th className="py-3 px-3 w-28">รหัสพนักงาน</th>
                       <th className="py-3 px-3 w-44">ชื่อ-นามสกุล</th>
@@ -12199,7 +13816,7 @@ export default function AdminPortal({
                       <th className="py-3 px-4 text-center w-28">การจัดการ</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E2E8F0] font-medium">
+                  <tbody className="divide-y divide-[#E9E4F5] font-medium">
                     {(() => {
                       const list = getCampaignRecipients();
                       const filtered = list.filter(p => {
@@ -12219,7 +13836,7 @@ export default function AdminPortal({
                       if (filtered.length === 0) {
                         return (
                           <tr>
-                            <td colSpan={7} className="py-12 text-center text-slate-400 italic">
+                            <td colSpan={7} className="py-12 text-center text-[#64748B] italic">
                               ไม่พบข้อมูลผู้รับเมลที่ตรงกับเงื่อนไขคำค้นหาหรือตัวกรองในปัจจุบัน
                             </td>
                           </tr>
@@ -12231,15 +13848,15 @@ export default function AdminPortal({
                         const hasValidEmail = Boolean(person.email && person.email.trim().includes('@'));
 
                         return (
-                          <tr key={person.id} className={`hover:bg-[#F5F7FA] duration-75 ${isEditing ? 'bg-orange-50/40' : !hasValidEmail ? 'bg-rose-50/30' : ''}`}>
-                            <td className="py-3 px-4 text-center font-mono text-slate-400 text-[11px] tabular-nums">{idx + 1}</td>
+                          <tr key={person.id} className={`hover:bg-[#FAF8F5] duration-75 ${isEditing ? 'bg-[#FFF4EC]/60' : !hasValidEmail ? 'bg-rose-50/30' : ''}`}>
+                            <td className="py-3 px-4 text-center font-mono text-[#64748B] text-[11px] tabular-nums">{idx + 1}</td>
                             
                             {/* Employee ID */}
                             <td className="py-2 px-3 font-mono tabular-nums">
                               {isEditing ? (
-                                <span className="text-slate-500 font-semibold">{person.id}</span>
+                                <span className="text-[#64748B] font-semibold">{person.id}</span>
                               ) : (
-                                <span className="font-bold text-[#071A4B]">{person.id}</span>
+                                <span className="font-bold text-[#2E1F47]">{person.id}</span>
                               )}
                             </td>
 
@@ -12250,37 +13867,37 @@ export default function AdminPortal({
                                   type="text"
                                   value={editingName}
                                   onChange={(e) => setEditingName(e.target.value)}
-                                  className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs text-[#071A4B] font-semibold focus:outline-none focus:border-[#071A4B]"
+                                  className="w-full bg-white border border-[#DDD6FE] rounded-lg px-2 py-1 text-xs text-[#2E1F47] font-semibold focus:outline-none focus:border-[#7C3AED]"
                                 />
                               ) : (
-                                <span className="font-semibold text-[#071A4B]">{person.name}</span>
+                                <span className="font-semibold text-[#2E1F47]">{person.name}</span>
                               )}
                             </td>
 
                             {/* Position */}
-                            <td className="py-2 px-3 text-slate-600">
+                            <td className="py-2 px-3 text-[#4C3575]">
                               {isEditing ? (
                                 <input
                                   type="text"
                                   value={editingPosition}
                                   onChange={(e) => setEditingPosition(e.target.value)}
-                                  className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B]"
+                                  className="w-full bg-white border border-[#DDD6FE] rounded-lg px-2 py-1 text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                                 />
                               ) : (
-                                <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-[10px] font-bold truncate block max-w-[130px]" title={person.position || '-'}>
+                                <span className="bg-[#F5F3FF] text-[#4C3575] px-2 py-0.5 rounded text-[10px] font-bold truncate block max-w-[130px]" title={person.position || '-'}>
                                   {person.position || '-'}
                                 </span>
                               )}
                             </td>
 
                             {/* Department */}
-                            <td className="py-2 px-3 text-slate-500">
+                            <td className="py-2 px-3 text-[#64748B]">
                               {isEditing ? (
                                 <input
                                   type="text"
                                   value={editingDepartment}
                                   onChange={(e) => setEditingDepartment(e.target.value)}
-                                  className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B]"
+                                  className="w-full bg-white border border-[#DDD6FE] rounded-lg px-2 py-1 text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                                 />
                               ) : (
                                 <span className="truncate block max-w-[140px]" title={person.department}>
@@ -12290,14 +13907,14 @@ export default function AdminPortal({
                             </td>
 
                             {/* Email */}
-                            <td className="py-2 px-3 text-[#071A4B] font-mono text-[11px]">
+                            <td className="py-2 px-3 text-[#2E1F47] font-mono text-[11px]">
                               {isEditing ? (
                                 <input
                                   type="email"
                                   value={editingEmail}
                                   onChange={(e) => setEditingEmail(e.target.value)}
                                   placeholder="อีเมลผู้รับ..."
-                                  className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs text-[#071A4B] font-mono focus:outline-none focus:border-[#071A4B]"
+                                  className="w-full bg-white border border-[#DDD6FE] rounded-lg px-2 py-1 text-xs text-[#2E1F47] font-mono focus:outline-none focus:border-[#7C3AED]"
                                 />
                               ) : hasValidEmail ? (
                                 <span>{person.email}</span>
@@ -12368,7 +13985,7 @@ export default function AdminPortal({
                                   <button
                                     type="button"
                                     onClick={() => setEditingRecipientId(null)}
-                                    className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition text-xs font-bold font-mono cursor-pointer"
+                                    className="p-1.5 text-[#64748B] hover:text-[#2E1F47] hover:bg-[#F5F3FF] rounded-lg transition text-xs font-bold font-mono cursor-pointer"
                                     title="ยกเลิก"
                                   >
                                     ✕
@@ -12385,7 +14002,7 @@ export default function AdminPortal({
                                       setEditingPosition(person.position || '');
                                       setEditingDepartment(person.department || '');
                                     }}
-                                    className="p-1.5 hover:bg-orange-50 text-[#EA580C] hover:text-[#EA580C] rounded-lg transition cursor-pointer"
+                                    className="p-1.5 hover:bg-[#FFF4EC] text-[#EA580C] hover:text-[#C2410C] rounded-lg transition cursor-pointer"
                                     title="แก้ไขข้อมูลผู้รับท่านนี้"
                                   >
                                     <Edit className="h-3.5 w-3.5" />
@@ -12410,9 +14027,9 @@ export default function AdminPortal({
               </div>
 
               {/* Stats Footer of the Modal */}
-              <div className="flex flex-wrap gap-3 justify-between items-center text-xs text-slate-600 bg-[#F5F7FA] p-4 rounded-2xl border border-[#E2E8F0] tabular-nums">
+              <div className="flex flex-wrap gap-3 justify-between items-center text-xs text-[#4C3575] bg-[#FAF8F5] p-4 rounded-2xl border border-[#DDD6FE] tabular-nums">
                 <span>
-                  แสดงผล <strong className="text-[#071A4B]">
+                  แสดงผล <strong className="text-[#2E1F47]">
                     {getCampaignRecipients().filter(p => {
                       const q = campaignRecipientsSearch.toLowerCase().trim();
                       if (!q) return true;
@@ -12422,12 +14039,12 @@ export default function AdminPortal({
                         p.department.toLowerCase().includes(q) ||
                         p.email.toLowerCase().includes(q);
                     }).length}
-                  </strong> รายการ จากผู้ส่งเป้าหมายทั้งหมด <strong className="text-[#071A4B]">{getCampaignRecipients().length}</strong> คน
+                  </strong> รายการ จากผู้ส่งเป้าหมายทั้งหมด <strong className="text-[#2E1F47]">{getCampaignRecipients().length}</strong> คน
                 </span>
                 <button
                   type="button"
                   onClick={() => { setShowCampaignRecipientsModal(false); setCampaignRecipientsSearch(''); setShowAddPanel(false); }}
-                  className="bg-[#071A4B] hover:bg-[#0D2566] text-white font-bold px-5 py-2.5 rounded-full transition shadow-sm text-xs cursor-pointer"
+                  className="bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold px-5 py-2.5 rounded-full transition shadow-sm text-xs cursor-pointer"
                 >
                   บันทึกความเปลี่ยนแปลงและปิดหน้าต่าง
                 </button>
@@ -12439,27 +14056,27 @@ export default function AdminPortal({
 
       {/* FULL EMAIL PRE-SEND PREVIEW & WORD-BREAK ADJUSTMENT MODAL */}
       {showPreSendModal && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-hidden">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full h-[92vh] max-h-[92vh] flex flex-col border border-[#E2E8F0] overflow-hidden animate-in fade-in zoom-in duration-150">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-hidden">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-5xl w-full h-[92vh] max-h-[92vh] flex flex-col border border-[#DDD6FE] overflow-hidden animate-in fade-in zoom-in duration-150">
             {/* Modal Header */}
-            <div className="bg-[#071A4B] text-white px-6 py-4 flex flex-wrap items-center justify-between gap-3 shrink-0 border-b-2 border-b-[#F97316]">
+            <div className="bg-gradient-to-r from-[#F5F3FF] via-white to-[#FFF4EC] text-[#2E1F47] px-6 py-4 flex flex-wrap items-center justify-between gap-3 shrink-0 border-b-2 border-b-[#FB923C]">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-[#F97316] rounded-full text-white flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 bg-[#EA580C] rounded-full text-white flex items-center justify-center shrink-0 shadow-xs">
                   <Eye className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-extrabold flex flex-wrap items-center gap-2 tabular-nums">
+                  <h3 className="text-sm font-extrabold flex flex-wrap items-center gap-2 tabular-nums text-[#2E1F47]">
                     <span>ตรวจสอบตัวอย่างอีเมลก่อนส่ง (Pre-Send Preview)</span>
-                    <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2.5 py-0.5 rounded-full font-bold">
+                    <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 rounded-full font-bold">
                       พร้อมส่ง {getCampaignRecipients().filter(r => r.email && r.email.trim().includes('@')).length} คน
                     </span>
                     {getCampaignRecipients().some(r => !r.email || !r.email.trim().includes('@')) && (
-                      <span className="text-[10px] bg-rose-500/20 text-rose-300 border border-rose-500/40 px-2.5 py-0.5 rounded-full font-bold">
+                      <span className="text-[10px] bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-0.5 rounded-full font-bold">
                         ⚠️ ไม่มีอีเมล {getCampaignRecipients().filter(r => !r.email || !r.email.trim().includes('@')).length} คน (ระบบจะข้าม)
                       </span>
                     )}
                   </h3>
-                  <p className="text-[11px] text-slate-300 mt-0.5">
+                  <p className="text-[11px] text-[#64748B] mt-0.5">
                     ทดสอบการแสดงผลบนขนาดหน้าจอต่างๆ ปรับแต่งข้อความได้ทันทีก่อนยืนยันการจัดส่ง
                   </p>
                 </div>
@@ -12467,14 +14084,14 @@ export default function AdminPortal({
 
               {/* Viewport Width Controls */}
               <div className="flex items-center gap-2">
-                <div className="bg-[#0D2566] p-1 rounded-full flex items-center gap-1 border border-slate-700">
+                <div className="bg-[#EDE9FE] p-1 rounded-full flex items-center gap-1 border border-[#DDD6FE]">
                   <button
                     type="button"
                     onClick={() => setPreviewViewport('desktop')}
                     className={`px-3 py-1 rounded-full text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                       previewViewport === 'desktop'
-                        ? 'bg-[#F97316] text-white shadow-xs'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-700'
+                        ? 'bg-[#7C3AED] text-white shadow-xs'
+                        : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-white'
                     }`}
                     title="มุมมองจอคอมพิวเตอร์ (600px)"
                   >
@@ -12485,8 +14102,8 @@ export default function AdminPortal({
                     onClick={() => setPreviewViewport('mobile')}
                     className={`px-3 py-1 rounded-full text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                       previewViewport === 'mobile'
-                        ? 'bg-[#F97316] text-white shadow-xs'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-700'
+                        ? 'bg-[#7C3AED] text-white shadow-xs'
+                        : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-white'
                     }`}
                     title="มุมมองจอมือถือ (375px)"
                   >
@@ -12497,8 +14114,8 @@ export default function AdminPortal({
                     onClick={() => setPreviewViewport('narrow')}
                     className={`px-3 py-1 rounded-full text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                       previewViewport === 'narrow'
-                        ? 'bg-[#F97316] text-white shadow-xs'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-700'
+                        ? 'bg-[#7C3AED] text-white shadow-xs'
+                        : 'text-[#4C3575] hover:text-[#2E1F47] hover:bg-white'
                     }`}
                     title="มุมมองจอแคบพิเศษ (320px)"
                   >
@@ -12509,7 +14126,7 @@ export default function AdminPortal({
                 <button
                   type="button"
                   onClick={() => setShowPreSendModal(false)}
-                  className="text-slate-300 hover:text-white p-2 rounded-full hover:bg-slate-800 transition cursor-pointer text-base"
+                  className="text-[#64748B] hover:text-[#2E1F47] p-2 rounded-full hover:bg-[#EDE9FE] transition cursor-pointer text-base font-bold"
                   title="ปิดหน้าต่าง"
                 >
                   ✕
@@ -12518,14 +14135,14 @@ export default function AdminPortal({
             </div>
 
             {/* Responsive Screen Tab Switcher (< lg) */}
-            <div className="lg:hidden bg-[#F5F7FA] border-b border-[#E2E8F0] p-2 flex items-center justify-center gap-2 shrink-0">
+            <div className="lg:hidden bg-[#FAF8F5] border-b border-[#DDD6FE] p-2 flex items-center justify-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setPreSendModalTab('editor')}
                 className={`flex-1 py-2 px-3 rounded-full text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
                   preSendModalTab === 'editor'
-                    ? 'bg-[#071A4B] text-white shadow-xs'
-                    : 'bg-white text-[#071A4B] border border-[#E2E8F0]'
+                    ? 'bg-[#7C3AED] text-white shadow-xs'
+                    : 'bg-white text-[#2E1F47] border border-[#DDD6FE]'
                 }`}
               >
                 <Edit className="h-3.5 w-3.5" />
@@ -12536,8 +14153,8 @@ export default function AdminPortal({
                 onClick={() => setPreSendModalTab('preview')}
                 className={`flex-1 py-2 px-3 rounded-full text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer tabular-nums ${
                   preSendModalTab === 'preview'
-                    ? 'bg-[#071A4B] text-white shadow-xs'
-                    : 'bg-white text-[#071A4B] border border-[#E2E8F0]'
+                    ? 'bg-[#7C3AED] text-white shadow-xs'
+                    : 'bg-white text-[#2E1F47] border border-[#DDD6FE]'
                 }`}
               >
                 <Eye className="h-3.5 w-3.5" />
@@ -12548,35 +14165,35 @@ export default function AdminPortal({
             {/* Modal Body: Split into Editor on Left, Live View on Right */}
             <div className="grid grid-cols-1 grid-rows-1 lg:grid-cols-12 flex-1 min-h-0 overflow-hidden">
               {/* Left Column: Quick Live Editor (5 cols) */}
-              <div className={`lg:col-span-5 border-r border-[#E2E8F0] bg-[#F5F7FA] p-4 min-h-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain flex-col justify-between space-y-3 ${
+              <div className={`lg:col-span-5 border-r border-[#DDD6FE] bg-[#FAF8F5] p-4 min-h-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain flex-col justify-between space-y-3 ${
                 preSendModalTab === 'editor' ? 'flex' : 'hidden lg:flex'
               }`}>
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2">
-                    <label className="text-xs font-extrabold text-[#071A4B] flex items-center gap-1.5">
+                  <div className="flex items-center justify-between border-b border-[#DDD6FE] pb-2">
+                    <label className="text-xs font-extrabold text-[#2E1F47] flex items-center gap-1.5">
                       <Edit className="h-3.5 w-3.5 text-[#EA580C]" />
                       <span>ปรับแก้ข้อความ (Live Editor)</span>
                     </label>
-                    <span className="text-[10px] text-slate-500 font-medium">
+                    <span className="text-[10px] text-[#64748B] font-medium">
                       พิมพ์แล้วพรีวิวขวามืออัปเดตสด
                     </span>
                   </div>
 
                   {/* Typography & Alignment Controls */}
-                  <div className="p-2.5 bg-white rounded-xl border border-[#E2E8F0] space-y-2 text-xs">
-                    <span className="text-[10px] font-bold text-[#071A4B] block uppercase tracking-wider">
+                  <div className="p-2.5 bg-white rounded-2xl border border-[#DDD6FE] space-y-2 text-xs">
+                    <span className="text-[10px] font-bold text-[#2E1F47] block uppercase tracking-wider">
                       ⚙️ ตั้งค่าการแสดงผลตัวอักษร:
                     </span>
                     <div className="grid grid-cols-2 gap-2 text-[10px]">
                       <div>
-                        <label className="text-slate-500 block mb-0.5 font-semibold">ขนาดตัวอักษร:</label>
-                        <div className="flex bg-[#F5F7FA] border border-[#E2E8F0] rounded-lg p-0.5">
+                        <label className="text-[#64748B] block mb-0.5 font-semibold">ขนาดตัวอักษร:</label>
+                        <div className="flex bg-[#F5F3FF] border border-[#DDD6FE] rounded-lg p-0.5">
                           {(['13px', '14px', '15px'] as const).map(size => (
                             <button
                               key={size}
                               type="button"
                               onClick={() => setEmailTextFontSize(size)}
-                              className={`flex-1 py-1 rounded text-center font-bold transition cursor-pointer ${emailTextFontSize === size ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                              className={`flex-1 py-1 rounded text-center font-bold transition cursor-pointer ${emailTextFontSize === size ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                             >
                               {size}
                             </button>
@@ -12585,19 +14202,19 @@ export default function AdminPortal({
                       </div>
 
                       <div>
-                        <label className="text-slate-500 block mb-0.5 font-semibold">การจัดแนวข้อความ:</label>
-                        <div className="flex bg-[#F5F7FA] border border-[#E2E8F0] rounded-lg p-0.5">
+                        <label className="text-[#64748B] block mb-0.5 font-semibold">การจัดแนวข้อความ:</label>
+                        <div className="flex bg-[#F5F3FF] border border-[#DDD6FE] rounded-lg p-0.5">
                           <button
                             type="button"
                             onClick={() => setEmailTextAlign('left')}
-                            className={`flex-1 py-1 rounded text-center font-bold transition cursor-pointer ${emailTextAlign === 'left' ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                            className={`flex-1 py-1 rounded text-center font-bold transition cursor-pointer ${emailTextAlign === 'left' ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                           >
                             ชิดซ้าย
                           </button>
                           <button
                             type="button"
                             onClick={() => setEmailTextAlign('justify')}
-                            className={`flex-1 py-1 rounded text-center font-bold transition cursor-pointer ${emailTextAlign === 'justify' ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                            className={`flex-1 py-1 rounded text-center font-bold transition cursor-pointer ${emailTextAlign === 'justify' ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                           >
                             กระจายเต็ม
                           </button>
@@ -12605,14 +14222,14 @@ export default function AdminPortal({
                       </div>
 
                       <div>
-                        <label className="text-slate-500 block mb-0.5 font-semibold">ระยะห่างบรรทัด:</label>
-                        <div className="flex bg-[#F5F7FA] border border-[#E2E8F0] rounded-lg p-0.5">
+                        <label className="text-[#64748B] block mb-0.5 font-semibold">ระยะห่างบรรทัด:</label>
+                        <div className="flex bg-[#F5F3FF] border border-[#DDD6FE] rounded-lg p-0.5">
                           {(['1.6', '1.75', '2.0'] as const).map(lh => (
                             <button
                               key={lh}
                               type="button"
                               onClick={() => setEmailLineHeight(lh)}
-                              className={`flex-1 py-1 rounded text-center font-bold transition cursor-pointer ${emailLineHeight === lh ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                              className={`flex-1 py-1 rounded text-center font-bold transition cursor-pointer ${emailLineHeight === lh ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                             >
                               {lh}
                             </button>
@@ -12621,12 +14238,12 @@ export default function AdminPortal({
                       </div>
 
                       <div>
-                        <label className="text-slate-500 block mb-0.5 font-semibold">โหมดตัดคำ:</label>
-                        <div className="flex bg-[#F5F7FA] border border-[#E2E8F0] rounded-lg p-0.5">
+                        <label className="text-[#64748B] block mb-0.5 font-semibold">โหมดตัดคำ:</label>
+                        <div className="flex bg-[#F5F3FF] border border-[#DDD6FE] rounded-lg p-0.5">
                           <button
                             type="button"
                             onClick={() => setEmailWrapMode('natural')}
-                            className={`flex-1 py-1 rounded text-center font-bold transition text-[9px] cursor-pointer ${emailWrapMode === 'natural' ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                            className={`flex-1 py-1 rounded text-center font-bold transition text-[9px] cursor-pointer ${emailWrapMode === 'natural' ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                             title="คำไทยธรรมชาติ"
                           >
                             ธรรมชาติ
@@ -12634,7 +14251,7 @@ export default function AdminPortal({
                           <button
                             type="button"
                             onClick={() => setEmailWrapMode('keep_all')}
-                            className={`flex-1 py-1 rounded text-center font-bold transition text-[9px] cursor-pointer ${emailWrapMode === 'keep_all' ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                            className={`flex-1 py-1 rounded text-center font-bold transition text-[9px] cursor-pointer ${emailWrapMode === 'keep_all' ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                             title="ไม่แยกคำย่อย"
                           >
                             ไม่แยกคำ
@@ -12642,7 +14259,7 @@ export default function AdminPortal({
                           <button
                             type="button"
                             onClick={() => setEmailWrapMode('strict')}
-                            className={`flex-1 py-1 rounded text-center font-bold transition text-[9px] cursor-pointer ${emailWrapMode === 'strict' ? 'bg-[#071A4B] text-white shadow-xs' : 'text-slate-600 hover:text-[#071A4B]'}`}
+                            className={`flex-1 py-1 rounded text-center font-bold transition text-[9px] cursor-pointer ${emailWrapMode === 'strict' ? 'bg-[#7C3AED] text-white shadow-xs' : 'text-[#4C3575] hover:text-[#2E1F47]'}`}
                             title="ตามที่เคาะจริง"
                           >
                             ตามเคาะ
@@ -12654,18 +14271,18 @@ export default function AdminPortal({
 
                   {/* Subject Input */}
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 block">หัวเรื่องอีเมล (Subject)</label>
+                    <label className="text-[10px] font-bold text-[#4C3575] block">หัวเรื่องอีเมล (Subject)</label>
                     <input
                       type="text"
                       value={campaignSubject}
                       onChange={(e) => setCampaignSubject(e.target.value)}
-                      className="w-full bg-white border border-[#E2E8F0] p-2.5 rounded-xl text-xs font-semibold text-[#071A4B] focus:outline-none focus:border-[#071A4B]"
+                      className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs font-semibold text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
                     />
                   </div>
 
                   {/* Visual Rich Text Editor */}
                   <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 block">
+                    <label className="text-[10px] font-bold text-[#4C3575] block">
                       เนื้อหาจดหมาย
                     </label>
                     <VisualHtmlEditor
@@ -12684,7 +14301,7 @@ export default function AdminPortal({
               {/* Right Column: Realistic Preview (7 cols) */}
               <div 
                 ref={modalPreviewScrollRef} 
-                className={`lg:col-span-7 bg-[#F5F7FA] p-4 sm:p-6 min-h-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain flex-col items-center scroll-smooth pb-16 ${
+                className={`lg:col-span-7 bg-[#FAF8F5] p-4 sm:p-6 min-h-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain flex-col items-center scroll-smooth pb-16 ${
                   preSendModalTab === 'preview' ? 'flex' : 'hidden lg:flex'
                 }`}
               >
@@ -12700,7 +14317,7 @@ export default function AdminPortal({
 
                   return (
                     <>
-                      <div className="w-full max-w-2xl mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 font-bold px-1">
+                      <div className="w-full max-w-2xl mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4C3575] font-bold px-1">
                         <div className="flex items-center gap-2">
                           <span>ตัวอย่างเสมือนจริง: {previewViewport === 'narrow' ? '📱 จอแคบ (320px)' : previewViewport === 'mobile' ? '📱 จอมือถือ (375px)' : '💻 จอคอมพิวเตอร์ (600px)'}</span>
                         </div>
@@ -12714,7 +14331,7 @@ export default function AdminPortal({
                                 modalPreviewScrollRef.current.scrollTo({ top: modalPreviewScrollRef.current.scrollHeight, behavior: 'smooth' });
                               }
                             }}
-                            className="px-3 py-1 bg-white hover:bg-slate-50 text-[#071A4B] border border-[#E2E8F0] hover:border-[#071A4B] rounded-full font-bold transition cursor-pointer"
+                            className="px-3 py-1 bg-white hover:bg-[#F5F3FF] text-[#2E1F47] border border-[#DDD6FE] hover:border-[#7C3AED] rounded-full font-bold transition cursor-pointer"
                             title="เลื่อนดูเนื้อหาท้ายจดหมายและปุ่มลงทะเบียน"
                           >
                             ⬇️ เลื่อนดูด้านล่างสุด
@@ -12726,7 +14343,7 @@ export default function AdminPortal({
                                 modalPreviewScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
                               }
                             }}
-                            className="px-3 py-1 bg-white hover:bg-slate-50 text-[#071A4B] border border-[#E2E8F0] hover:border-[#071A4B] rounded-full font-bold transition cursor-pointer"
+                            className="px-3 py-1 bg-white hover:bg-[#F5F3FF] text-[#2E1F47] border border-[#DDD6FE] hover:border-[#7C3AED] rounded-full font-bold transition cursor-pointer"
                             title="เลื่อนกลับไปบนสุด"
                           >
                             ⬆️ บนสุด
@@ -12736,10 +14353,10 @@ export default function AdminPortal({
 
                       {/* Recipient switcher banner in modal */}
                       {campaignSendType === 'individual' && hasRecipients && (
-                        <div className="w-full max-w-2xl mb-3 bg-white border border-[#E2E8F0] rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs tabular-nums">
+                        <div className="w-full max-w-2xl mb-3 bg-white border border-[#DDD6FE] rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs tabular-nums">
                           <div className="flex items-center gap-1.5 text-xs">
-                            <span className="font-extrabold text-[#071A4B]">👤 แสดงตัวอย่างสำหรับ:</span>
-                            <span className="font-bold text-[#071A4B] bg-[#F5F7FA] px-2 py-0.5 rounded-full border border-[#E2E8F0] truncate max-w-[200px]">
+                            <span className="font-extrabold text-[#2E1F47]">👤 แสดงตัวอย่างสำหรับ:</span>
+                            <span className="font-bold text-[#2E1F47] bg-[#F5F3FF] px-2 py-0.5 rounded-full border border-[#DDD6FE] truncate max-w-[200px]">
                               {currentModalRecipient?.name || '-'}
                             </span>
                           </div>
@@ -12748,7 +14365,7 @@ export default function AdminPortal({
                               type="button"
                               onClick={() => setPreviewRecipientIndex(prev => Math.max(0, prev - 1))}
                               disabled={safeModalIdx <= 0}
-                              className="px-2 py-1 bg-[#F5F7FA] hover:bg-slate-200 disabled:opacity-30 rounded-lg text-[#071A4B] font-bold transition cursor-pointer"
+                              className="px-2 py-1 bg-[#F5F3FF] hover:bg-[#EDE9FE] disabled:opacity-30 rounded-lg text-[#2E1F47] font-bold transition cursor-pointer"
                               title="คนก่อนหน้า"
                             >
                               ◀
@@ -12756,7 +14373,7 @@ export default function AdminPortal({
                             <select
                               value={safeModalIdx}
                               onChange={(e) => setPreviewRecipientIndex(Number(e.target.value))}
-                              className="text-xs font-bold text-[#071A4B] bg-[#F5F7FA] border border-[#E2E8F0] rounded-lg px-2 py-1 cursor-pointer max-w-[190px] truncate"
+                              className="text-xs font-bold text-[#2E1F47] bg-[#F5F3FF] border border-[#DDD6FE] rounded-lg px-2 py-1 cursor-pointer max-w-[190px] truncate"
                             >
                               {modalRecipients.map((r, idx) => (
                                 <option key={r.id || idx} value={idx}>
@@ -12768,12 +14385,12 @@ export default function AdminPortal({
                               type="button"
                               onClick={() => setPreviewRecipientIndex(prev => Math.min(modalRecipients.length - 1, prev + 1))}
                               disabled={safeModalIdx >= modalRecipients.length - 1}
-                              className="px-2 py-1 bg-[#F5F7FA] hover:bg-slate-200 disabled:opacity-30 rounded-lg text-[#071A4B] font-bold transition cursor-pointer"
+                              className="px-2 py-1 bg-[#F5F3FF] hover:bg-[#EDE9FE] disabled:opacity-30 rounded-lg text-[#2E1F47] font-bold transition cursor-pointer"
                               title="คนถัดไป"
                             >
                               ▶
                             </button>
-                            <span className="text-[10px] text-slate-400 font-mono ml-1">
+                            <span className="text-[10px] text-[#64748B] font-mono ml-1">
                               ({safeModalIdx + 1}/{modalRecipients.length})
                             </span>
                           </div>
@@ -12785,20 +14402,22 @@ export default function AdminPortal({
                           width: previewViewport === 'narrow' ? '320px' : previewViewport === 'mobile' ? '375px' : '100%',
                           maxWidth: previewViewport === 'narrow' ? '320px' : previewViewport === 'mobile' ? '375px' : '600px'
                         }}
-                        className="transition-all duration-300 bg-white border border-[#E2E8F0] rounded-2xl overflow-x-hidden shadow-md shrink-0 h-fit"
+                        className="transition-all duration-300 bg-white border border-[#DDD6FE] rounded-2xl overflow-x-hidden shadow-md shrink-0 h-fit"
                       >
                         {/* Email Banner */}
-                        <div className="bg-[#071A4B] text-white p-5 text-center relative border-b-2 border-b-[#F97316] rounded-t-2xl">
-                          <Landmark className="h-8 w-8 text-[#EA580C] mx-auto" />
-                          <h4 className="text-[10px] font-mono tracking-[0.18em] text-[#EA580C] font-bold uppercase mt-1.5">Bangkok University</h4>
-                          <h3 className="text-sm font-extrabold mt-0.5 tracking-tight">สำนักมาตรฐานคุณภาพการศึกษา</h3>
+                        <div className="bg-gradient-to-br from-[#F5F3FF] via-white to-[#FFF4EC] text-[#2E1F47] p-5 text-center relative border-b-2 border-b-[#FB923C] rounded-t-2xl">
+                          <div className="w-11 h-11 rounded-full bg-[#EA580C] text-white flex items-center justify-center mx-auto shadow-xs">
+                            <Landmark className="h-5 w-5" />
+                          </div>
+                          <h4 className="text-[10px] font-mono tracking-[0.2em] text-[#EA580C] font-bold uppercase mt-2">Bangkok University</h4>
+                          <h3 className="text-sm font-extrabold mt-0.5 tracking-tight text-[#2E1F47]">สำนักมาตรฐานคุณภาพการศึกษา</h3>
                         </div>
 
                         {/* Email Content */}
                         <div className="p-5 space-y-4">
                           {/* Formatted Message text */}
                           <div 
-                            className="text-[#071A4B] font-medium [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:max-w-full"
+                            className="text-[#2E1F47] font-medium [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:max-w-full"
                             style={{
                               fontSize: emailTextFontSize,
                               textAlign: emailTextAlign,
@@ -12824,22 +14443,22 @@ export default function AdminPortal({
                               <img 
                                 src={selCourse?.posterUrl} 
                                 alt="โปสเตอร์อบรม" 
-                                className="max-w-full h-auto rounded-xl mx-auto shadow-sm border border-[#E2E8F0]"
+                                className="max-w-full h-auto rounded-xl mx-auto shadow-sm border border-[#E9E4F5]"
                               />
                             </div>
                           )}
 
-                          <hr className="border-[#E2E8F0]" />
+                          <hr className="border-[#E9E4F5]" />
                           
                           {/* Course Info Card */}
-                          <div className="bg-[#F5F7FA] border border-[#E2E8F0] p-4 rounded-xl space-y-2 text-xs text-slate-700">
-                            <p className="font-extrabold text-[#071A4B] border-b border-[#E2E8F0] pb-1.5 flex items-center justify-between">
+                          <div className="bg-[#FAF8F5] border border-[#E9E4F5] p-4 rounded-2xl space-y-2 text-xs text-[#4C3575]">
+                            <p className="font-extrabold text-[#2E1F47] border-b border-[#E9E4F5] pb-1.5 flex items-center justify-between">
                               <span>📋 สรุปรายละเอียดกำหนดการสัมมนา:</span>
-                              <span className="text-[9px] bg-orange-100 text-[#EA580C] px-2 py-0.5 rounded-full font-extrabold">รอบจองสิทธิ์ด่วน</span>
+                              <span className="text-[9px] bg-[#FFF4EC] border border-[#FED7AA] text-[#EA580C] px-2 py-0.5 rounded-full font-extrabold">รอบจองสิทธิ์ด่วน</span>
                             </p>
                             {selCourse ? (
                               <>
-                                <p className="font-bold text-[#071A4B]">
+                                <p className="font-bold text-[#2E1F47]">
                                   หัวข้อ: {selCourse.title}
                                 </p>
                                 <p>วิทยากร: 👨‍🏫 <strong>{selCourse.speaker}</strong></p>
@@ -12847,7 +14466,7 @@ export default function AdminPortal({
                                 <p>สถานที่: 📍 {selCourse.location}</p>
                               </>
                             ) : (
-                              <p className="text-slate-400 italic">เลือกหลักสูตรเพื่อดูรายละเอียด</p>
+                              <p className="text-[#64748B] italic">เลือกหลักสูตรเพื่อดูรายละเอียด</p>
                             )}
                           </div>
 
@@ -12855,16 +14474,16 @@ export default function AdminPortal({
                           <div className="text-center pt-2">
                             <button
                               type="button"
-                              className="w-full bg-[#F97316] text-white font-extrabold py-2.5 px-5 rounded-full text-xs shadow-sm flex items-center justify-between gap-2 cursor-default"
+                              className="w-full bg-[#EA580C] text-white font-extrabold py-2.5 px-5 rounded-full text-xs shadow-sm flex items-center justify-between gap-2 cursor-default"
                             >
                               <span>👉 คลิกที่นี่เพื่อลงทะเบียนจองสิทธิ์เข้าร่วมอบรม</span>
-                              <span className="w-6 h-6 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                              <span className="w-6 h-6 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                                 <ArrowRight className="h-3.5 w-3.5" />
                               </span>
                             </button>
                           </div>
 
-                          <div className="text-[10px] text-slate-400 text-center leading-normal pt-2 border-t border-[#E2E8F0] pb-8">
+                          <div className="text-[10px] text-[#64748B] text-center leading-normal pt-2 border-t border-[#E9E4F5] pb-8">
                             จดหมายฉบับนี้ส่งถึงคุณโดยระบบอัตโนมัติภายใต้โครงข่ายความรู้ส่วนกลาง มหาวิทยาลัยกรุงเทพ<br />
                             สำนักมาตรฐานคุณภาพการศึกษา
                           </div>
@@ -12877,11 +14496,11 @@ export default function AdminPortal({
             </div>
 
             {/* Modal Footer */}
-            <div className="bg-[#F5F7FA] border-t border-[#E2E8F0] px-6 py-3.5 flex items-center justify-between shrink-0">
+            <div className="bg-[#F5F3FF] border-t border-[#DDD6FE] px-6 py-3.5 flex items-center justify-between shrink-0">
               <button
                 type="button"
                 onClick={() => setShowPreSendModal(false)}
-                className="px-5 py-2 bg-white hover:bg-slate-50 border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] font-bold rounded-full text-xs transition cursor-pointer"
+                className="px-5 py-2 bg-white hover:bg-[#FAF8F5] border border-[#DDD6FE] hover:border-[#7C3AED] text-[#2E1F47] font-bold rounded-full text-xs transition cursor-pointer"
               >
                 ✕ ปิด / กลับไปแก้ไขต่อ
               </button>
@@ -12894,11 +14513,11 @@ export default function AdminPortal({
                     handleSendCampaignEmails();
                   }}
                   disabled={sendingCampaignMessage || getCampaignRecipients().length === 0}
-                  className="px-5 py-2 bg-[#F97316] hover:bg-[#EA580C] disabled:opacity-50 text-white font-bold rounded-full text-xs shadow-sm transition flex items-center gap-2.5 cursor-pointer tabular-nums"
+                  className="px-5 py-2 bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-50 text-white font-bold rounded-full text-xs shadow-sm transition flex items-center gap-2.5 cursor-pointer tabular-nums"
                 >
                   <Send className="h-4 w-4" />
                   <span>ยืนยันและเริ่มส่งจดหมาย ({getCampaignRecipients().length} คน)</span>
-                  <span className="w-6 h-6 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                  <span className="w-6 h-6 rounded-full bg-[#2E1F47] text-white flex items-center justify-center shrink-0">
                     <ArrowRight className="h-3 w-3" />
                   </span>
                 </button>
@@ -12910,21 +14529,21 @@ export default function AdminPortal({
 
       {/* Modal สำหรับแก้ไขข้อมูลผู้เข้าร่วมอบรม */}
       {editingRegistration && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4" id="modal-edit-registration">
-          <div className="bg-white rounded-2xl p-6 shadow-2xl border border-[#E2E8F0] max-w-lg w-full max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in duration-150">
-            <div className="flex justify-between items-center pb-4 border-b border-[#E2E8F0] mb-6">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4" id="modal-edit-registration">
+          <div className="bg-white rounded-3xl p-6 shadow-2xl border border-[#DDD6FE] max-w-lg w-full max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in duration-150">
+            <div className="flex justify-between items-center pb-4 border-b border-[#E9E4F5] mb-6">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                   <Edit className="h-4 w-4" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">Edit Participant</span>
-                  <h3 className="text-base font-extrabold text-[#071A4B]">แก้ไขข้อมูลผู้ลงทะเบียน / ผู้เข้าอบรม</h3>
+                  <h3 className="text-base font-extrabold text-[#2E1F47]">แก้ไขข้อมูลผู้ลงทะเบียน / ผู้เข้าอบรม</h3>
                 </div>
               </div>
               <button 
                 onClick={() => setEditingRegistration(null)}
-                className="text-slate-400 hover:text-[#071A4B] font-bold text-xl h-8 w-8 flex items-center justify-center rounded-full hover:bg-slate-100 transition cursor-pointer"
+                className="text-[#64748B] hover:text-[#2E1F47] font-bold text-xl h-8 w-8 flex items-center justify-center rounded-full hover:bg-[#F5F3FF] transition cursor-pointer"
                 aria-label="Close"
               >
                 &times;
@@ -12933,82 +14552,181 @@ export default function AdminPortal({
 
             <div className="space-y-4">
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">รหัสพนักงาน / บุคลากร *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">รหัสพนักงาน / บุคลากร *</label>
                 <input
                   type="text"
                   value={editRegForm.personnelId}
                   onChange={(e) => setEditRegForm({ ...editRegForm, personnelId: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-semibold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-semibold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">ชื่อ-นามสกุล *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">ชื่อ-นามสกุล *</label>
                 <input
                   type="text"
                   value={editRegForm.name}
                   onChange={(e) => setEditRegForm({ ...editRegForm, name: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-semibold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-semibold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">ตำแหน่ง</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">ตำแหน่ง</label>
                 <input
                   type="text"
                   value={editRegForm.position}
                   onChange={(e) => setEditRegForm({ ...editRegForm, position: e.target.value })}
                   placeholder="เช่น อาจารย์, เจ้าหน้าที่บริหารงานทั่วไป"
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-semibold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-semibold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">อีเมลติดต่อ (@bu.ac.th) *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">อีเมลติดต่อ (@bu.ac.th) *</label>
                 <input
                   type="email"
                   value={editRegForm.email}
                   onChange={(e) => setEditRegForm({ ...editRegForm, email: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-mono focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-mono focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">หน่วยงาน / สังกัด *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">หน่วยงาน / สังกัด *</label>
                 <input
                   type="text"
                   value={editRegForm.department}
                   onChange={(e) => setEditRegForm({ ...editRegForm, department: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-semibold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-semibold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 />
               </div>
 
-              <div className="bg-[#F5F7FA] border border-[#E2E8F0] p-4 rounded-xl flex items-center gap-2 mt-4">
-                <input
-                  type="checkbox"
-                  id="edit-reg-checked-in"
-                  checked={editRegForm.checkedIn}
-                  onChange={(e) => setEditRegForm({ ...editRegForm, checkedIn: e.target.checked })}
-                  className="rounded text-[#EA580C] focus:ring-[#EA580C] h-4 w-4 cursor-pointer"
-                />
-                <label htmlFor="edit-reg-checked-in" className="text-xs font-bold text-[#071A4B] cursor-pointer select-none">
-                  ผ่านการเช็คอินเข้าอบรมเรียบร้อยแล้ว
-                </label>
+              <div className="space-y-2 bg-[#FAF8F5] border border-[#E9E4F5] p-4 rounded-2xl">
+                <label className="text-[10px] font-bold text-[#4C3575] block">สถานะการเข้าร่วมอบรม *</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditRegForm({ ...editRegForm, attendanceStatus: 'attending' })}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      editRegForm.attendanceStatus === 'attending'
+                        ? 'bg-[#7C3AED] border-[#7C3AED] text-white shadow-xs'
+                        : 'bg-white border-[#DDD6FE] text-[#4C3575] hover:bg-[#F5F3FF]'
+                    }`}
+                  >
+                    ✅ เข้าร่วมอบรม
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditRegForm({ ...editRegForm, attendanceStatus: 'declined', checkedIn: false })}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      editRegForm.attendanceStatus === 'declined'
+                        ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
+                        : 'bg-white border-rose-200 text-rose-700 hover:bg-rose-50'
+                    }`}
+                  >
+                    แจ้งไม่สามารถเข้าร่วม
+                  </button>
+                </div>
+
+                {editRegForm.attendanceStatus === 'declined' && (
+                  <div className="space-y-1 pt-2">
+                    <label className="text-[10px] font-bold text-rose-700 block">
+                      เหตุผลที่ไม่สามารถเข้าร่วมอบรม * (อย่างน้อย {DECLINE_REASON_MIN_LENGTH} ตัวอักษร)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={editRegForm.declineReason}
+                      onChange={(e) => setEditRegForm({ ...editRegForm, declineReason: e.target.value })}
+                      placeholder="ระบุเหตุผล เช่น ติดภารกิจสอน / ติดประชุม..."
+                      className="w-full bg-white border border-rose-200 p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-rose-500"
+                    />
+                    {editRegForm.declineReason.trim().length > 0 && !validateDeclineReason(editRegForm.declineReason).isValid && (
+                      <p className="text-[10px] font-bold text-rose-600">
+                        {validateDeclineReason(editRegForm.declineReason).error}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
+
+              {editRegForm.attendanceStatus === 'attending' && (
+                <div className="bg-[#F5F3FF] border border-[#DDD6FE] p-4 rounded-2xl flex items-center gap-2 mt-4">
+                  <input
+                    type="checkbox"
+                    id="edit-reg-checked-in"
+                    checked={editRegForm.checkedIn}
+                    onChange={(e) => setEditRegForm({ ...editRegForm, checkedIn: e.target.checked })}
+                    className="rounded text-[#EA580C] focus:ring-[#EA580C] h-4 w-4 cursor-pointer"
+                  />
+                  <label htmlFor="edit-reg-checked-in" className="text-xs font-bold text-[#2E1F47] cursor-pointer select-none">
+                    ผ่านการเช็คอินเข้าอบรมเรียบร้อยแล้ว
+                  </label>
+                </div>
+              )}
+
+              {/* Pre-questions answers editor if course has preQuestions */}
+              {(() => {
+                const regCourse = courses.find(c => c.id === editingRegistration.courseId);
+                const preQs = regCourse?.preQuestions || [];
+                if (preQs.length === 0) return null;
+                return (
+                  <div className="bg-[#FFF7ED] border border-[#FED7AA] p-4 rounded-2xl space-y-3">
+                    <p className="text-[11px] font-extrabold text-[#9A3412]">
+                      📋 คำตอบก่อนลงทะเบียนของหลักสูตรนี้
+                    </p>
+                    {preQs.map((pq) => (
+                      <div key={pq.id} className="space-y-1">
+                        <label className="text-[10px] font-bold text-[#2E1F47] block">
+                          {pq.question}
+                        </label>
+                        {pq.type === 'text' && (
+                          <input
+                            type="text"
+                            value={editRegPreAnswers[pq.id] || ''}
+                            onChange={(e) => setEditRegPreAnswers(prev => ({ ...prev, [pq.id]: e.target.value }))}
+                            className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
+                          />
+                        )}
+                        {pq.type === 'textarea' && (
+                          <textarea
+                            rows={2}
+                            value={editRegPreAnswers[pq.id] || ''}
+                            onChange={(e) => setEditRegPreAnswers(prev => ({ ...prev, [pq.id]: e.target.value }))}
+                            className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED]"
+                          />
+                        )}
+                        {pq.type === 'select' && (
+                          <select
+                            value={editRegPreAnswers[pq.id] || ''}
+                            onChange={(e) => setEditRegPreAnswers(prev => ({ ...prev, [pq.id]: e.target.value }))}
+                            className="w-full bg-white border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
+                          >
+                            <option value="">-- เลือกคำตอบ --</option>
+                            {(pq.options || []).map((opt, oIdx) => (
+                              <option key={oIdx} value={opt}>{opt}</option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
 
-            <div className="flex gap-3 justify-end mt-6 border-t border-[#E2E8F0] pt-4">
+            <div className="flex gap-3 justify-end mt-6 border-t border-[#E9E4F5] pt-4">
               <button
                 type="button"
                 onClick={() => setEditingRegistration(null)}
-                className="px-5 py-2 text-xs font-bold bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] rounded-full transition min-h-[38px] cursor-pointer"
+                className="px-5 py-2 text-xs font-bold bg-white border border-[#DDD6FE] hover:border-[#7C3AED] text-[#2E1F47] rounded-full transition min-h-[38px] cursor-pointer"
               >
                 ยกเลิก
               </button>
               <button
                 type="button"
                 onClick={handleSaveRegistrationEdit}
-                className="bg-[#F97316] hover:bg-[#EA580C] text-white font-bold px-5 py-2 rounded-full text-xs transition shadow-sm min-h-[38px] cursor-pointer"
+                className="bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold px-5 py-2 rounded-full text-xs transition shadow-sm min-h-[38px] cursor-pointer"
               >
                 บันทึกการเปลี่ยนแปลง
               </button>
@@ -13019,21 +14737,21 @@ export default function AdminPortal({
 
       {/* Modal สำหรับแก้ไขข้อมูลแอดมินเจ้าหน้าที่ */}
       {editingAdminState && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4" id="modal-edit-admin">
-          <div className="bg-white rounded-2xl p-6 shadow-2xl border border-[#E2E8F0] max-w-lg w-full max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in duration-150">
-            <div className="flex justify-between items-center pb-4 border-b border-[#E2E8F0] mb-6">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4" id="modal-edit-admin">
+          <div className="bg-white rounded-3xl p-6 shadow-2xl border border-[#DDD6FE] max-w-lg w-full max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in duration-150">
+            <div className="flex justify-between items-center pb-4 border-b border-[#E9E4F5] mb-6">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                   <Edit className="h-4 w-4" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">Edit Admin Profile</span>
-                  <h3 className="text-base font-extrabold text-[#071A4B]">แก้ไขข้อมูลแอดมินเจ้าหน้าที่ / ผู้ร่วมบริหาร</h3>
+                  <h3 className="text-base font-extrabold text-[#2E1F47]">แก้ไขข้อมูลแอดมินเจ้าหน้าที่ / ผู้ร่วมบริหาร</h3>
                 </div>
               </div>
               <button 
                 onClick={() => setEditingAdminState(null)}
-                className="text-slate-400 hover:text-[#071A4B] font-bold text-xl h-8 w-8 flex items-center justify-center rounded-full hover:bg-slate-100 transition cursor-pointer"
+                className="text-[#64748B] hover:text-[#2E1F47] font-bold text-xl h-8 w-8 flex items-center justify-center rounded-full hover:bg-[#F5F3FF] transition cursor-pointer"
                 aria-label="Close"
               >
                 &times;
@@ -13042,88 +14760,88 @@ export default function AdminPortal({
 
             <div className="space-y-4">
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">อีเมลสิทธิ์แอดมิน (@bu.ac.th) *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">อีเมลสิทธิ์แอดมิน (@bu.ac.th) *</label>
                 <input
                   type="email"
                   value={editAdminForm.email}
                   onChange={(e) => setEditAdminForm({ ...editAdminForm, email: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-mono focus:outline-none focus:border-[#071A4B] min-h-[38px] disabled:opacity-55"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-mono focus:outline-none focus:border-[#7C3AED] min-h-[38px] disabled:opacity-55"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">ชื่อ-นามสกุลจริง *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">ชื่อ-นามสกุลจริง *</label>
                 <input
                   type="text"
                   value={editAdminForm.name}
                   onChange={(e) => setEditAdminForm({ ...editAdminForm, name: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-semibold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-semibold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">รหัสบุคลากร</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">รหัสบุคลากร</label>
                 <input
                   type="text"
                   value={editAdminForm.staffId}
                   onChange={(e) => setEditAdminForm({ ...editAdminForm, staffId: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">ตำแหน่ง</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">ตำแหน่ง</label>
                 <input
                   type="text"
                   value={editAdminForm.position}
                   onChange={(e) => setEditAdminForm({ ...editAdminForm, position: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">หน่วยงาน / สังกัด</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">หน่วยงาน / สังกัด</label>
                 <input
                   type="text"
                   value={editAdminForm.department}
                   onChange={(e) => setEditAdminForm({ ...editAdminForm, department: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">เบอร์โทรศัพท์</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">เบอร์โทรศัพท์</label>
                 <input
                   type="text"
                   value={editAdminForm.phone}
                   onChange={(e) => setEditAdminForm({ ...editAdminForm, phone: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">ประเภทสิทธิ์การอนุมัติข้อมูล (Role)</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">ประเภทสิทธิ์การอนุมัติข้อมูล (Role)</label>
                 <input
                   type="text"
                   value="Admin (ผู้ดูแลระบบ)"
                   disabled
-                  className="w-full bg-slate-100 border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-slate-500 font-semibold min-h-[38px]"
+                  className="w-full bg-[#F5F3FF] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#64748B] font-semibold min-h-[38px]"
                 />
               </div>
             </div>
 
-            <div className="flex gap-3 justify-end mt-6 border-t border-[#E2E8F0] pt-4">
+            <div className="flex gap-3 justify-end mt-6 border-t border-[#E9E4F5] pt-4">
               <button
                 type="button"
                 onClick={() => setEditingAdminState(null)}
-                className="px-5 py-2 text-xs font-bold bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] rounded-full transition min-h-[38px] cursor-pointer"
+                className="px-5 py-2 text-xs font-bold bg-white border border-[#DDD6FE] hover:border-[#7C3AED] text-[#2E1F47] rounded-full transition min-h-[38px] cursor-pointer"
               >
                 ยกเลิก
               </button>
               <button
                 type="button"
                 onClick={handleSaveAdminEdit}
-                className="bg-[#F97316] hover:bg-[#EA580C] text-white font-bold px-5 py-2 rounded-full text-xs transition shadow-sm min-h-[38px] cursor-pointer"
+                className="bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold px-5 py-2 rounded-full text-xs transition shadow-sm min-h-[38px] cursor-pointer"
               >
                 บันทึกการเปลี่ยนแปลง
               </button>
@@ -13134,21 +14852,21 @@ export default function AdminPortal({
 
       {/* Modal สำหรับแก้ไขประวัติส่งเมล (Edit Campaign Log) */}
       {editingCampaignLog && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4" id="modal-edit-campaign-log">
-          <div className="bg-white rounded-2xl p-6 shadow-2xl border border-[#E2E8F0] max-w-2xl w-full max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in duration-150 scrollbar-thin">
-            <div className="flex justify-between items-center pb-4 border-b border-[#E2E8F0] mb-6">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4" id="modal-edit-campaign-log">
+          <div className="bg-white rounded-3xl p-6 shadow-2xl border border-[#DDD6FE] max-w-2xl w-full max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in duration-150 scrollbar-thin">
+            <div className="flex justify-between items-center pb-4 border-b border-[#E9E4F5] mb-6">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full bg-[#F97316] text-white flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
                   <Edit className="h-4 w-4" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">Edit Campaign Log</span>
-                  <h3 className="text-base font-extrabold text-[#071A4B]">แก้ไขรายละเอียดประวัติการจัดส่งเมลเชิญ</h3>
+                  <h3 className="text-base font-extrabold text-[#2E1F47]">แก้ไขรายละเอียดประวัติการจัดส่งเมลเชิญ</h3>
                 </div>
               </div>
               <button 
                 onClick={() => setEditingCampaignLog(null)}
-                className="text-slate-400 hover:text-[#071A4B] font-bold text-xl h-8 w-8 flex items-center justify-center rounded-full hover:bg-slate-100 transition cursor-pointer"
+                className="text-[#64748B] hover:text-[#2E1F47] font-bold text-xl h-8 w-8 flex items-center justify-center rounded-full hover:bg-[#F5F3FF] transition cursor-pointer"
                 aria-label="Close"
               >
                 &times;
@@ -13157,51 +14875,51 @@ export default function AdminPortal({
 
             <div className="space-y-4">
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">ชื่อหลักสูตรอบรม *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">ชื่อหลักสูตรอบรม *</label>
                 <input
                   type="text"
                   value={editCampaignForm.courseTitle || ''}
                   onChange={(e) => setEditCampaignForm({ ...editCampaignForm, courseTitle: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-bold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-bold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                   placeholder="เช่น อบรมแนวทางตามเกณฑ์ AUN-QA version 4"
                 />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">รหัสอ้างอิงหลักสูตร (Course ID)</label>
+                  <label className="text-[10px] font-bold text-[#4C3575] block">รหัสอ้างอิงหลักสูตร (Course ID)</label>
                   <input
                     type="text"
                     value={editCampaignForm.courseId || ''}
                     onChange={(e) => setEditCampaignForm({ ...editCampaignForm, courseId: e.target.value })}
-                    className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-semibold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-semibold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                     placeholder="เช่น manual หรือรหัสคอร์สจริง"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">กลุ่มเป้าหมายที่ระบุ *</label>
+                  <label className="text-[10px] font-bold text-[#4C3575] block">กลุ่มเป้าหมายที่ระบุ *</label>
                   <input
                     type="text"
                     value={editCampaignForm.targetDetails || ''}
                     onChange={(e) => setEditCampaignForm({ ...editCampaignForm, targetDetails: e.target.value })}
-                    className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-semibold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-semibold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                     placeholder="เช่น อาจารย์ประจำ คณะบัญชี หรือ เจาะจงรายบุคคล"
                   />
                 </div>
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">หัวข้ออีเมล (Subject Line) *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">หัวข้ออีเมล (Subject Line) *</label>
                 <input
                   type="text"
                   value={editCampaignForm.subject || ''}
                   onChange={(e) => setEditCampaignForm({ ...editCampaignForm, subject: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-bold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-bold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">เนื้อหาอีเมลส่งเชิญ (Template / Message) *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">เนื้อหาอีเมลส่งเชิญ (Template / Message) *</label>
                 <VisualHtmlEditor
                   value={editCampaignForm.message || ''}
                   onChange={(val) => setEditCampaignForm({ ...editCampaignForm, message: val })}
@@ -13213,14 +14931,14 @@ export default function AdminPortal({
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-4 bg-[#F5F7FA] p-4 rounded-xl border border-[#E2E8F0] tabular-nums">
+              <div className="grid grid-cols-3 gap-4 bg-[#FAF8F5] p-4 rounded-2xl border border-[#DDD6FE] tabular-nums">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-[#071A4B] block">จำนวนเป้าหมายรวม *</label>
+                  <label className="text-[10px] font-bold text-[#2E1F47] block">จำนวนเป้าหมายรวม *</label>
                   <input
                     type="number"
                     value={editCampaignForm.recipientsCount || 0}
                     onChange={(e) => setEditCampaignForm({ ...editCampaignForm, recipientsCount: Number(e.target.value) })}
-                    className="w-full bg-white border border-[#E2E8F0] p-2 rounded-lg text-xs font-bold text-[#071A4B] min-h-[34px]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2 rounded-lg text-xs font-bold text-[#2E1F47] min-h-[34px]"
                   />
                 </div>
                 <div className="space-y-1">
@@ -13229,7 +14947,7 @@ export default function AdminPortal({
                     type="number"
                     value={editCampaignForm.successCount || 0}
                     onChange={(e) => setEditCampaignForm({ ...editCampaignForm, successCount: Number(e.target.value) })}
-                    className="w-full bg-white border border-[#E2E8F0] p-2 rounded-lg text-xs font-bold text-emerald-700 min-h-[34px]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2 rounded-lg text-xs font-bold text-emerald-700 min-h-[34px]"
                   />
                 </div>
                 <div className="space-y-1">
@@ -13238,45 +14956,45 @@ export default function AdminPortal({
                     type="number"
                     value={editCampaignForm.failCount || 0}
                     onChange={(e) => setEditCampaignForm({ ...editCampaignForm, failCount: Number(e.target.value) })}
-                    className="w-full bg-white border border-[#E2E8F0] p-2 rounded-lg text-xs font-bold text-rose-700 min-h-[34px]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2 rounded-lg text-xs font-bold text-rose-700 min-h-[34px]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">ผู้ดำเนินการส่ง *</label>
+                  <label className="text-[10px] font-bold text-[#4C3575] block">ผู้ดำเนินการส่ง *</label>
                   <input
                     type="text"
                     value={editCampaignForm.sentBy || ''}
                     onChange={(e) => setEditCampaignForm({ ...editCampaignForm, sentBy: e.target.value })}
-                    className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-mono focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-mono focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">วันเวลาที่ส่ง (Sent At ISO) *</label>
+                  <label className="text-[10px] font-bold text-[#4C3575] block">วันเวลาที่ส่ง (Sent At ISO) *</label>
                   <input
                     type="text"
                     value={editCampaignForm.sentAt || ''}
                     onChange={(e) => setEditCampaignForm({ ...editCampaignForm, sentAt: e.target.value })}
-                    className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-mono focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-mono focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="flex gap-3 justify-end mt-6 border-t border-[#E2E8F0] pt-4">
+            <div className="flex gap-3 justify-end mt-6 border-t border-[#E9E4F5] pt-4">
               <button
                 type="button"
                 onClick={() => setEditingCampaignLog(null)}
-                className="px-5 py-2 text-xs font-bold bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] rounded-full transition min-h-[38px] cursor-pointer"
+                className="px-5 py-2 text-xs font-bold bg-white border border-[#DDD6FE] hover:border-[#7C3AED] text-[#2E1F47] rounded-full transition min-h-[38px] cursor-pointer"
               >
                 ยกเลิก
               </button>
               <button
                 type="button"
                 onClick={handleSaveCampaignLogEdit}
-                className="bg-[#F97316] hover:bg-[#EA580C] text-white font-bold px-5 py-2 rounded-full text-xs transition shadow-sm min-h-[38px] cursor-pointer"
+                className="bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold px-5 py-2 rounded-full text-xs transition shadow-sm min-h-[38px] cursor-pointer"
               >
                 บันทึกประวัติจัดส่ง
               </button>
@@ -13287,21 +15005,21 @@ export default function AdminPortal({
 
       {/* Modal สำหรับลงบันทึกแมนนวล (Add Manual Campaign Log) */}
       {showAddCampaignModal && (
-        <div className="fixed inset-0 z-50 bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4" id="modal-add-campaign-log">
-          <div className="bg-white rounded-2xl p-6 shadow-2xl border border-[#E2E8F0] max-w-2xl w-full max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in duration-150 scrollbar-thin">
-            <div className="flex justify-between items-center pb-4 border-b border-[#E2E8F0] mb-6">
+        <div className="fixed inset-0 z-50 bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4" id="modal-add-campaign-log">
+          <div className="bg-white rounded-3xl p-6 shadow-2xl border border-[#DDD6FE] max-w-2xl w-full max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in duration-150 scrollbar-thin">
+            <div className="flex justify-between items-center pb-4 border-b border-[#E9E4F5] mb-6">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-full bg-[#7C3AED] text-white flex items-center justify-center shrink-0">
                   <PlusCircle className="h-4 w-4" />
                 </div>
                 <div>
                   <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">Manual Campaign Log</span>
-                  <h3 className="text-base font-extrabold text-[#071A4B]">ลงบันทึกประวัติการส่งจดหมายเชิญแบบกำหนดเอง (Manual Log)</h3>
+                  <h3 className="text-base font-extrabold text-[#2E1F47]">ลงบันทึกประวัติการส่งจดหมายเชิญแบบกำหนดเอง (Manual Log)</h3>
                 </div>
               </div>
               <button 
                 onClick={() => setShowAddCampaignModal(false)}
-                className="text-slate-400 hover:text-[#071A4B] font-bold text-xl h-8 w-8 flex items-center justify-center rounded-full hover:bg-slate-100 transition cursor-pointer"
+                className="text-[#64748B] hover:text-[#2E1F47] font-bold text-xl h-8 w-8 flex items-center justify-center rounded-full hover:bg-[#F5F3FF] transition cursor-pointer"
                 aria-label="Close"
               >
                 &times;
@@ -13310,7 +15028,7 @@ export default function AdminPortal({
 
             <div className="space-y-4">
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">เลือกหลักสูตรอบรมเป้าหมาย *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">เลือกหลักสูตรอบรมเป้าหมาย *</label>
                 <select
                   value={addCampaignForm.courseId || ''}
                   onChange={(e) => {
@@ -13330,7 +15048,7 @@ export default function AdminPortal({
                       });
                     }
                   }}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-semibold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-semibold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                 >
                   <option value="">-- กรุณาเลือกหลักสูตร หรือ เลือกกรอกด้วยตนเอง --</option>
                   {courses.filter(c => !c.archived || c.id === addCampaignForm.courseId || showArchivedInDropdown).map(c => (
@@ -13343,34 +15061,34 @@ export default function AdminPortal({
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">ชื่อหลักสูตรอบรม (Course Activity) *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">ชื่อหลักสูตรอบรม (Course Activity) *</label>
                 <input
                   type="text"
                   value={addCampaignForm.courseTitle || ''}
                   onChange={(e) => setAddCampaignForm({ ...addCampaignForm, courseTitle: e.target.value })}
                   disabled={addCampaignForm.courseId !== 'custom' && !!addCampaignForm.courseId}
-                  className="w-full disabled:bg-slate-100 bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-bold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full disabled:bg-[#F5F3FF] bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-bold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                   placeholder="เช่น โครงการพัฒนาสมรรถนะอาจารย์ยุคใหม่"
                 />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">กลุ่มเป้าหมาย (Target Details) *</label>
+                  <label className="text-[10px] font-bold text-[#4C3575] block">กลุ่มเป้าหมาย (Target Details) *</label>
                   <input
                     type="text"
                     value={addCampaignForm.targetDetails || ''}
                     onChange={(e) => setAddCampaignForm({ ...addCampaignForm, targetDetails: e.target.value })}
-                    className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-semibold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-semibold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                     placeholder="เช่น อาจารย์ประจำคณะบริหารธุรกิจ, เจาะจงรายบุคคล"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">ประเภทกลุ่มเป้าหมาย</label>
+                  <label className="text-[10px] font-bold text-[#4C3575] block">ประเภทกลุ่มเป้าหมาย</label>
                   <select
                     value={addCampaignForm.targetType || 'all'}
                     onChange={(e) => setAddCampaignForm({ ...addCampaignForm, targetType: e.target.value as any })}
-                    className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-semibold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-semibold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                   >
                     <option value="all">บุคลากรทั้งหมด (All)</option>
                     <option value="custom_dept">เฉพาะสาขา/สังกัด (Department)</option>
@@ -13381,18 +15099,18 @@ export default function AdminPortal({
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">หัวข้ออีเมล (Subject Line) *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">หัวข้ออีเมล (Subject Line) *</label>
                 <input
                   type="text"
                   value={addCampaignForm.subject || ''}
                   onChange={(e) => setAddCampaignForm({ ...addCampaignForm, subject: e.target.value })}
-                  className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-bold focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                  className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-bold focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                   placeholder="เช่น ขอเรียนเชิญเข้าร่วมโครงการอบรม..."
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-500 block">เนื้อหาอีเมล (Message Body) *</label>
+                <label className="text-[10px] font-bold text-[#4C3575] block">เนื้อหาอีเมล (Message Body) *</label>
                 <VisualHtmlEditor
                   value={addCampaignForm.message || ''}
                   onChange={(val) => setAddCampaignForm({ ...addCampaignForm, message: val })}
@@ -13404,9 +15122,9 @@ export default function AdminPortal({
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-4 bg-[#F5F7FA] p-4 rounded-xl border border-[#E2E8F0] tabular-nums">
+              <div className="grid grid-cols-3 gap-4 bg-[#FAF8F5] p-4 rounded-2xl border border-[#DDD6FE] tabular-nums">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-[#071A4B] block">จำนวนผู้รับทั้งหมด *</label>
+                  <label className="text-[10px] font-bold text-[#2E1F47] block">จำนวนผู้รับทั้งหมด *</label>
                   <input
                     type="number"
                     value={addCampaignForm.recipientsCount || 0}
@@ -13419,7 +15137,7 @@ export default function AdminPortal({
                         failCount: Math.max(0, count - currentSuccess)
                       });
                     }}
-                    className="w-full bg-white border border-[#E2E8F0] p-2 rounded-lg text-xs font-bold text-[#071A4B] min-h-[34px]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2 rounded-lg text-xs font-bold text-[#2E1F47] min-h-[34px]"
                   />
                 </div>
                 <div className="space-y-1">
@@ -13436,7 +15154,7 @@ export default function AdminPortal({
                         failCount: Math.max(0, currentTotal - success)
                       });
                     }}
-                    className="w-full bg-white border border-[#E2E8F0] p-2 rounded-lg text-xs font-bold text-emerald-700 min-h-[34px]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2 rounded-lg text-xs font-bold text-emerald-700 min-h-[34px]"
                   />
                 </div>
                 <div className="space-y-1">
@@ -13445,45 +15163,45 @@ export default function AdminPortal({
                     type="number"
                     value={addCampaignForm.failCount || 0}
                     onChange={(e) => setAddCampaignForm({ ...addCampaignForm, failCount: Number(e.target.value) })}
-                    className="w-full bg-white border border-[#E2E8F0] p-2 rounded-lg text-xs font-bold text-rose-700 min-h-[34px]"
+                    className="w-full bg-white border border-[#DDD6FE] p-2 rounded-lg text-xs font-bold text-rose-700 min-h-[34px]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">ผู้จัดส่ง / ผู้บันทึกประวัติ *</label>
+                  <label className="text-[10px] font-bold text-[#4C3575] block">ผู้จัดส่ง / ผู้บันทึกประวัติ *</label>
                   <input
                     type="text"
                     value={addCampaignForm.sentBy || ''}
                     onChange={(e) => setAddCampaignForm({ ...addCampaignForm, sentBy: e.target.value })}
-                    className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] font-mono focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] font-mono focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500 block">วันเวลาที่ส่ง *</label>
+                  <label className="text-[10px] font-bold text-[#4C3575] block">วันเวลาที่ส่ง *</label>
                   <input
                     type="datetime-local"
                     value={addCampaignForm.sentAt ? addCampaignForm.sentAt.slice(0, 16) : ''}
                     onChange={(e) => setAddCampaignForm({ ...addCampaignForm, sentAt: e.target.value ? new Date(e.target.value).toISOString() : '' })}
-                    className="w-full bg-[#F5F7FA] border border-[#E2E8F0] p-2.5 rounded-xl text-xs text-[#071A4B] focus:outline-none focus:border-[#071A4B] min-h-[38px]"
+                    className="w-full bg-[#FAF8F5] border border-[#DDD6FE] p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[38px]"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="flex gap-3 justify-end mt-6 border-t border-[#E2E8F0] pt-4">
+            <div className="flex gap-3 justify-end mt-6 border-t border-[#E9E4F5] pt-4">
               <button
                 type="button"
                 onClick={() => setShowAddCampaignModal(false)}
-                className="px-5 py-2 text-xs font-bold bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] rounded-full transition min-h-[38px] cursor-pointer"
+                className="px-5 py-2 text-xs font-bold bg-white border border-[#DDD6FE] hover:border-[#7C3AED] text-[#2E1F47] rounded-full transition min-h-[38px] cursor-pointer"
               >
                 ยกเลิก
               </button>
               <button
                 type="button"
                 onClick={handleManualAddCampaignLog}
-                className="bg-[#F97316] hover:bg-[#EA580C] text-white font-bold px-5 py-2 rounded-full text-xs transition shadow-sm min-h-[38px] cursor-pointer"
+                className="bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold px-5 py-2 rounded-full text-xs transition shadow-sm min-h-[38px] cursor-pointer"
               >
                 เพิ่มบันทึกประวัติ
               </button>
@@ -13494,25 +15212,25 @@ export default function AdminPortal({
 
       {/* Custom Confirmation Dialog Modal */}
       {confirmDialog.isOpen && (
-        <div className="fixed inset-0 z-[100] bg-[#071A4B]/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl overflow-hidden w-full max-w-md p-6 space-y-4">
+        <div className="fixed inset-0 z-[100] bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-[#DDD6FE] shadow-2xl overflow-hidden w-full max-w-md p-6 space-y-4">
             <div className="flex items-start gap-4">
-              <div className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${confirmDialog.isDestructive ? 'bg-rose-600 text-white' : 'bg-[#F97316] text-white'}`}>
+              <div className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${confirmDialog.isDestructive ? 'bg-rose-600 text-white' : 'bg-[#EA580C] text-white'}`}>
                 {confirmDialog.isDestructive ? <Trash2 className="h-5 w-5" /> : <AlertTriangle className="h-5 w-5" />}
               </div>
               <div className="space-y-1">
-                <h3 className="font-extrabold text-[#071A4B] text-sm">{confirmDialog.title}</h3>
-                <p className="text-xs text-slate-600 font-medium leading-relaxed">
+                <h3 className="font-extrabold text-[#2E1F47] text-sm">{confirmDialog.title}</h3>
+                <p className="text-xs text-[#4C3575] font-medium leading-relaxed">
                   {confirmDialog.message}
                 </p>
               </div>
             </div>
             
-            <div className="flex gap-2.5 justify-end pt-3 border-t border-[#E2E8F0]">
+            <div className="flex gap-2.5 justify-end pt-3 border-t border-[#E9E4F5]">
               <button
                 type="button"
                 onClick={() => setConfirmDialog(prev => ({ ...prev, isOpen: false }))}
-                className="px-5 py-2 bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] rounded-full text-xs font-bold transition min-h-[38px] cursor-pointer"
+                className="px-5 py-2 bg-white border border-[#DDD6FE] hover:border-[#7C3AED] text-[#2E1F47] rounded-full text-xs font-bold transition min-h-[38px] cursor-pointer"
               >
                 {confirmDialog.cancelText}
               </button>
@@ -13525,10 +15243,58 @@ export default function AdminPortal({
                 className={`px-5 py-2 text-white rounded-full text-xs font-bold transition min-h-[38px] cursor-pointer ${
                   confirmDialog.isDestructive 
                     ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800' 
-                    : 'bg-[#F97316] hover:bg-[#EA580C] active:bg-[#EA580C]'
+                    : 'bg-[#EA580C] hover:bg-[#C2410C] active:bg-[#C2410C]'
                 }`}
               >
                 {confirmDialog.confirmText}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Purge Legacy IMP-* / ผู้ประเมินนำเข้า Dummy Registrations Modal */}
+      {showPurgeDummyModal && (
+        <div className="fixed inset-0 z-[100] bg-[#2E1F47]/60 backdrop-blur-xs flex items-center justify-center p-4" id="modal-purge-legacy-dummies">
+          <div className="bg-white rounded-3xl border border-[#DDD6FE] shadow-2xl overflow-hidden w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start gap-4">
+              <div className="w-11 h-11 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div className="space-y-1.5">
+                <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#EA580C] block">
+                  Database Cleanup
+                </span>
+                <h3 className="font-extrabold text-[#2E1F47] text-sm">
+                  ยืนยันการล้างข้อมูลจำลอง (IMP-* / ผู้ประเมินนำเข้า)
+                </h3>
+                <p className="text-xs text-[#4C3575] font-medium leading-relaxed tabular-nums">
+                  พบข้อมูลจำลองตกค้างจากระบบนำเข้าแบบเก่าจำนวน <strong className="text-rose-700">{legacyDummyRegistrations.length} รายการ</strong> ระบบจะย้ายคะแนนประเมินความพึงพอใจ (ถ้ามี) ไปเก็บอย่างปลอดภัยในชุดข้อมูลผลประเมินก่อน จากนั้นจึงลบรายชื่อจำลองออกจากทะเบียนผู้ลงทะเบียนและคำนวณยอดที่นั่งใหม่ให้ถูกต้อง
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-[#FAF8F5] border border-[#DDD6FE] rounded-2xl p-3 text-[11px] text-[#4C3575] font-medium leading-relaxed">
+              💡 ขั้นตอนนี้ปลอดภัยสำหรับผลคะแนนความพึงพอใจย้อนหลัง และสามารถดำเนินการได้ทันทีบน Firebase Spark Plan
+            </div>
+
+            <div className="flex gap-2.5 justify-end pt-3 border-t border-[#E9E4F5]">
+              <button
+                type="button"
+                disabled={purgingDummies}
+                onClick={() => setShowPurgeDummyModal(false)}
+                className="px-5 py-2 bg-white border border-[#DDD6FE] hover:border-[#7C3AED] disabled:opacity-50 text-[#2E1F47] rounded-full text-xs font-bold transition min-h-[38px] cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={purgingDummies}
+                onClick={handlePurgeLegacyDummyRegistrations}
+                id="btn-confirm-purge-legacy-dummies"
+                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white rounded-full text-xs font-bold transition min-h-[38px] cursor-pointer tabular-nums"
+              >
+                {purgingDummies ? 'กำลังล้างข้อมูลตกค้าง...' : `ยืนยันล้างข้อมูล (${legacyDummyRegistrations.length} รายการ)`}
               </button>
             </div>
           </div>

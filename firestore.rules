@@ -68,7 +68,16 @@ service cloud.firestore {
              (!('qrOpenTime' in c) || c.qrOpenTime == null || c.qrOpenTime is string) &&
              (!('qrCloseTime' in c) || c.qrCloseTime == null || c.qrCloseTime is string) &&
              (!('registrationCloseTime' in c) || c.registrationCloseTime == null || c.registrationCloseTime is string) &&
-             (!('registeredCount' in c) || (c.registeredCount is number && c.registeredCount >= 0));
+             (!('registeredCount' in c) || (c.registeredCount is number && c.registeredCount >= 0)) &&
+             (!('hours' in c) || c.hours == null || (c.hours is number && c.hours >= 0)) &&
+             (!('meetingUrl' in c) || c.meetingUrl == null || (c.meetingUrl is string && c.meetingUrl.size() <= 1000)) &&
+              (!('endDate' in c) || c.endDate == null || (c.endDate is string && c.endDate.size() <= 40)) &&
+              (!('targetDepartments' in c) || c.targetDepartments == null || c.targetDepartments is list) &&
+              (!('requirePreQuestions' in c) || c.requirePreQuestions == null || c.requirePreQuestions is bool) &&
+              (!('preRegistrationNotice' in c) || c.preRegistrationNotice == null || (c.preRegistrationNotice is string && c.preRegistrationNotice.size() <= 5000)) &&
+              (!('requireNoticeAck' in c) || c.requireNoticeAck == null || c.requireNoticeAck is bool) &&
+              (!('preQuestions' in c) || c.preQuestions == null || (c.preQuestions is list && c.preQuestions.size() <= 50)) &&
+              (!('allowDecline' in c) || c.allowDecline == null || c.allowDecline is bool);
     }
 
     function isValidRegistration(r) {
@@ -82,6 +91,10 @@ service cloud.firestore {
              (!('academicDepartment' in r) || (r.academicDepartment is string && r.academicDepartment.size() <= 500)) &&
              r.checkedIn is bool &&
              (!('checkedInAt' in r) || r.checkedInAt == null || (r.checkedInAt is string && r.checkedInAt.size() <= 40)) &&
+             (!('noticeAcknowledged' in r) || r.noticeAcknowledged == null || r.noticeAcknowledged is bool) &&
+             (!('preAnswers' in r) || r.preAnswers == null || (r.preAnswers is map && r.preAnswers.size() <= 50)) &&
+             (!('attendanceStatus' in r) || r.attendanceStatus == null || r.attendanceStatus == 'attending' || r.attendanceStatus == 'declined') &&
+             (!('declineReason' in r) || r.declineReason == null || (r.declineReason is string && r.declineReason.size() <= 2000)) &&
              (!('feedback' in r) || (
                r.feedback.satisfaction is number && r.feedback.satisfaction >= 1 && r.feedback.satisfaction <= 5 &&
                (!('recommendation' in r.feedback) || (r.feedback.recommendation is number && r.feedback.recommendation >= 1 && r.feedback.recommendation <= 5)) &&
@@ -138,27 +151,50 @@ service cloud.firestore {
                     incoming().registeredAt is string &&
                     incoming().registeredAt.size() <= 40);
       
-      // Check-in and feedback updates
+      // Check-in, feedback, and attendanceStatus (attending <-> declined) self-updates
       allow update: if isSignedAndVerified() && 
                     isValidRegistration(incoming()) && (
                       isAdmin() || (
                         existing().email.lower() == request.auth.token.email.lower() &&
                         incoming().email.lower() == request.auth.token.email.lower() &&
                         incoming().courseId == existing().courseId &&
-                        incoming().personnelId == existing().personnelId &&
-                        incoming().registeredAt == existing().registeredAt &&
                         (
                           // Action check-in
-                          (incoming().diff(existing()).affectedKeys().hasOnly(['checkedIn', 'checkedInAt'])) ||
+                          (incoming().registeredAt == existing().registeredAt && incoming().personnelId == existing().personnelId && incoming().diff(existing()).affectedKeys().hasOnly(['checkedIn', 'checkedInAt'])) ||
                           // Action feedback
-                          (incoming().diff(existing()).affectedKeys().hasOnly(['feedback'])) ||
+                          (incoming().registeredAt == existing().registeredAt && incoming().personnelId == existing().personnelId && incoming().diff(existing()).affectedKeys().hasOnly(['feedback'])) ||
                           // Action batch check-in + feedback
-                          (incoming().diff(existing()).affectedKeys().hasOnly(['checkedIn', 'checkedInAt', 'feedback']))
+                          (incoming().registeredAt == existing().registeredAt && incoming().personnelId == existing().personnelId && incoming().diff(existing()).affectedKeys().hasOnly(['checkedIn', 'checkedInAt', 'feedback'])) ||
+                          // Action switch between attending and declined / update decline reason or re-register
+                          (incoming().diff(existing()).affectedKeys().hasOnly(['attendanceStatus', 'declineReason', 'checkedIn', 'checkedInAt', 'registeredAt', 'personnelId', 'name', 'position', 'department', 'curriculum', 'academicDepartment', 'preAnswers', 'noticeAcknowledged']))
                         )
                       )
                     );
       
       allow delete: if isAdmin();
+    }
+
+    // Validation blueprint for isolated imported evaluation responses
+    function isValidEvaluationResponse(ev) {
+      return ev.courseId is string && ev.courseId.size() > 0 && ev.courseId.size() <= 128 &&
+             ev.respondentName is string && ev.respondentName.size() > 0 && ev.respondentName.size() <= 200 &&
+             ev.department is string && ev.department.size() > 0 && ev.department.size() <= 300 &&
+             ev.satisfaction is number && ev.satisfaction >= 1 && ev.satisfaction <= 5 &&
+             (!('respondentEmail' in ev) || ev.respondentEmail == null || (ev.respondentEmail is string && ev.respondentEmail.size() <= 200)) &&
+             (!('personnelId' in ev) || ev.personnelId == null || (ev.personnelId is string && ev.personnelId.size() <= 80)) &&
+             (!('recommendation' in ev) || ev.recommendation == null || (ev.recommendation is number && ev.recommendation >= 1 && ev.recommendation <= 5)) &&
+             (!('part2Before' in ev) || ev.part2Before == null || (ev.part2Before is number && ev.part2Before >= 1 && ev.part2Before <= 5)) &&
+             (!('part2After' in ev) || ev.part2After == null || (ev.part2After is number && ev.part2After >= 1 && ev.part2After <= 5)) &&
+             (!('comments' in ev) || ev.comments == null || (ev.comments is string && ev.comments.size() <= 2000)) &&
+             (!('answers' in ev) || ev.answers == null || ev.answers is map) &&
+             (!('source' in ev) || ev.source == 'imported') &&
+             (!('importedAt' in ev) || (ev.importedAt is string && ev.importedAt.size() <= 50));
+    }
+
+    // Evaluation Responses Collection (Decoupled from registrations)
+    match /evaluation_responses/{evalId} {
+      allow read, delete: if isAdmin() && isValidId(evalId);
+      allow create, update: if isAdmin() && isValidId(evalId) && isValidEvaluationResponse(incoming());
     }
 
     // Settings Collection

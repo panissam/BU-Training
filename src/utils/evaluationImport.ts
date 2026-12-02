@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { Personnel, Registration, SurveyQuestion } from '../types';
 import { decodeCsvBuffer, downloadCSV } from './csv';
+import { isImportedDummyParticipant } from './participantFilter';
 
 export interface ParsedSpreadsheet {
   fileName: string;
@@ -384,7 +385,7 @@ export function validateEvaluationRows(
   const seenEmails = new Set<string>();
   const courseRegsByEmail = new Map<string, Registration>();
   for (const reg of existingRegistrations) {
-    if (reg.courseId === courseId && reg.email) {
+    if (reg.courseId === courseId && reg.email && !isImportedDummyParticipant(reg)) {
       courseRegsByEmail.set(reg.email.toLowerCase().trim(), reg);
     }
   }
@@ -552,7 +553,7 @@ export function validateEvaluationRows(
       matchedPerson?.name ||
       existingReg?.name ||
       (sanitizedIdentifier && !isBuEmail ? sanitizedIdentifier : '') ||
-      `ผู้ประเมินนำเข้า #${rowIndex}`;
+      `ผู้ตอบแบบประเมิน #${rowIndex}`;
 
     const resolvedDept =
       sanitizeImportedText(rawDept, 200) ||

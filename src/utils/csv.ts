@@ -1,4 +1,4 @@
-import { Personnel } from '../types';
+import { Course, Personnel, Registration } from '../types';
 
 /**
  * Smartly decode binary buffer from CSV file:
@@ -91,6 +91,72 @@ export function downloadCSV(filename: string, headers: string[], rows: string[][
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+}
+
+/**
+ * Return dynamic CSV column headers for a course's pre-registration notice ack and questions.
+ */
+export function getCoursePreQuestionHeaders(course?: Course | null): string[] {
+  if (!course) return [];
+  const hasQuestions = Array.isArray(course.preQuestions) && course.preQuestions.length > 0;
+  const hasNoticeAck = Boolean(course.requireNoticeAck);
+  if (!course.requirePreQuestions && !hasQuestions) return [];
+
+  const headers: string[] = [];
+  if (hasNoticeAck) {
+    headers.push('รับทราบเงื่อนไขก่อนลงทะเบียน');
+  }
+  if (hasQuestions) {
+    course.preQuestions!.forEach((q, idx) => {
+      headers.push((q.question || '').trim() || `คำถามก่อนลงทะเบียน #${idx + 1}`);
+    });
+  }
+  return headers;
+}
+
+/**
+ * Return ordered CSV cell values corresponding to getCoursePreQuestionHeaders(course).
+ */
+export function getRegistrationPreAnswerCells(reg: Registration, course?: Course | null): string[] {
+  if (!course) return [];
+  const hasQuestions = Array.isArray(course.preQuestions) && course.preQuestions.length > 0;
+  const hasNoticeAck = Boolean(course.requireNoticeAck);
+  if (!course.requirePreQuestions && !hasQuestions) return [];
+
+  const cells: string[] = [];
+  if (hasNoticeAck) {
+    cells.push(reg.noticeAcknowledged ? 'รับทราบแล้ว' : '-');
+  }
+  if (hasQuestions) {
+    course.preQuestions!.forEach(q => {
+      const val = reg.preAnswers?.[q.id];
+      cells.push(val && String(val).trim() ? String(val).trim() : '-');
+    });
+  }
+  return cells;
+}
+
+/**
+ * Returns true if the registration represents an attending participant (not declined).
+ */
+export function isAttendingRegistration(reg?: Pick<Registration, 'attendanceStatus'> | null): boolean {
+  return (reg?.attendanceStatus ?? 'attending') !== 'declined';
+}
+
+/**
+ * Human-readable Thai attendance status label for CSV exports and tables.
+ */
+export function getRegistrationAttendanceLabel(reg?: Pick<Registration, 'attendanceStatus'> | null): string {
+  return reg?.attendanceStatus === 'declined' ? 'ไม่สามารถเข้าร่วม' : 'เข้าร่วม';
+}
+
+/**
+ * Clean decline reason string for CSV exports and tables.
+ */
+export function getRegistrationDeclineReason(reg?: Pick<Registration, 'attendanceStatus' | 'declineReason'> | null): string {
+  if (reg?.attendanceStatus !== 'declined') return '-';
+  const reason = (reg.declineReason || '').trim();
+  return reason || '-';
 }
 
 /**

@@ -466,67 +466,67 @@ function doPost(e) {
   };
 
   return (
-    <div className="bg-white border border-[#E2E8F0] border-b-2 border-b-[#F97316] rounded-2xl p-5 md:p-6 text-[#071A4B] shadow-sm">
+    <div className="bg-white border border-[#E9E4F5] border-b-2 border-b-[#FB923C] rounded-3xl p-5 md:p-6 text-[#2E1F47] shadow-sm">
       <div className="flex items-center gap-3 mb-3">
-        <div className="w-10 h-10 rounded-full bg-[#071A4B] text-white flex items-center justify-center shrink-0" id="gas-guide-icon">
-          <FileCode className="h-5 w-5 text-[#F97316]" />
+        <div className="w-10 h-10 rounded-full bg-[#F3F0FF] border border-[#DDD6FE] text-[#7C3AED] flex items-center justify-center shrink-0" id="gas-guide-icon">
+          <FileCode className="h-5 w-5 text-[#7C3AED]" />
         </div>
         <div>
           <div className="flex items-center gap-2">
-            <span className="inline-block w-4 h-0.5 bg-[#F97316] rounded-full" aria-hidden="true" />
+            <span className="inline-block w-4 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
             <span className="text-[10px] font-bold uppercase tracking-widest text-[#EA580C]">
               SERVERLESS EMAIL INTEGRATION
             </span>
           </div>
-          <h3 className="text-lg font-extrabold text-[#071A4B] mt-0.5" id="gas-guide-title">
-            คู่มือจัดตั้งระบบส่งอีเมลฟรี <span className="text-[#F97316]">(Google Apps Script)</span>
+          <h3 className="text-lg font-extrabold text-[#2E1F47] mt-0.5" id="gas-guide-title">
+            คู่มือจัดตั้งระบบส่งอีเมลฟรี <span className="text-[#EA580C]">(Google Apps Script)</span>
           </h3>
         </div>
       </div>
-      <p className="text-sm text-slate-600 mb-5 leading-relaxed" id="gas-guide-desc">
+      <p className="text-sm text-[#4C3575] mb-5 leading-relaxed" id="gas-guide-desc">
         ระบบใช้สถาปัตยกรรม Serverless เชื่อมต่อไปยัง Google Apps Script ของคุณ 
         เพื่อให้บริการส่งอีเมลตอบรับและส่งประกาศกลุ่มอย่างเป็นส่วนตัวและฟรี 100% ภายใต้โควต้าของมหาวิทยาลัย (@bu.ac.th)
       </p>
 
       <div className="space-y-4 mb-5 text-sm" id="gas-steps">
         <div className="flex gap-3">
-          <div className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-[#071A4B] text-white font-bold text-xs tabular-nums">
+          <div className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-[#7C3AED] text-white font-bold text-xs tabular-nums">
             1
           </div>
           <div>
-            <p className="font-bold text-[#071A4B]">สร้างโครงการสคริปต์ใหม่</p>
-            <p className="text-slate-600">ไปที่ <a href="https://script.google.com" target="_blank" rel="noreferrer" className="text-[#EA580C] hover:text-[#F97316] underline font-semibold">script.google.com</a> กดปุ่ม "โครงการใหม่" (New Project)</p>
+            <p className="font-bold text-[#2E1F47]">สร้างโครงการสคริปต์ใหม่</p>
+            <p className="text-[#4C3575]">ไปที่ <a href="https://script.google.com" target="_blank" rel="noreferrer" className="text-[#EA580C] hover:text-[#C2410C] underline font-semibold">script.google.com</a> กดปุ่ม "โครงการใหม่" (New Project)</p>
           </div>
         </div>
 
         <div className="flex gap-3">
-          <div className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-[#071A4B] text-white font-bold text-xs tabular-nums">
+          <div className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-[#7C3AED] text-white font-bold text-xs tabular-nums">
             2
           </div>
           <div>
-            <p className="font-bold text-[#071A4B]">วางสคริปต์และบันทึก</p>
-            <p className="text-slate-600">คัดลอกซอร์สโค้ดด้านล่างนี้ วางแทนที่โค้ดเดิมในไฟล์ <code className="bg-[#F5F7FA] border border-[#E2E8F0] text-[#071A4B] px-1.5 py-0.5 rounded font-mono text-xs">รหัส.gs</code> แล้วกดบันทึก</p>
+            <p className="font-bold text-[#2E1F47]">วางสคริปต์และบันทึก</p>
+            <p className="text-[#4C3575]">คัดลอกซอร์สโค้ดด้านล่างนี้ วางแทนที่โค้ดเดิมในไฟล์ <code className="bg-[#F5F3FF] border border-[#DDD6FE] text-[#2E1F47] px-1.5 py-0.5 rounded font-mono text-xs">รหัส.gs</code> แล้วกดบันทึก</p>
           </div>
         </div>
 
         <div className="flex gap-3">
-          <div className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-[#F97316] text-white font-bold text-xs tabular-nums">
+          <div className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-[#EA580C] text-white font-bold text-xs tabular-nums">
             3
           </div>
           <div>
-            <p className="font-bold text-[#071A4B]">การติดตั้งใช้งานในลักษณะเว็บแอป (Deploy)</p>
-            <p className="text-slate-600">
-              กดปุ่ม <strong className="text-[#071A4B]">การทำให้ใช้งานได้ (Deploy)</strong> &gt; <strong className="text-[#071A4B]">การทำให้ใช้งานได้ใหม่ (New deployment)</strong> จากนั้นกำหนดค่า:<br />
+            <p className="font-bold text-[#2E1F47]">การติดตั้งใช้งานในลักษณะเว็บแอป (Deploy)</p>
+            <p className="text-[#4C3575]">
+              กดปุ่ม <strong className="text-[#2E1F47]">การทำให้ใช้งานได้ (Deploy)</strong> &gt; <strong className="text-[#2E1F47]">การทำให้ใช้งานได้ใหม่ (New deployment)</strong> จากนั้นกำหนดค่า:<br />
               - ประเภทบริการ: <strong className="text-[#EA580C]">เว็บแอป (Web app)</strong><br />
-              - เรียกใช้งานในฐานะ: <strong className="text-[#071A4B]">ฉัน (บัญชีของคุณ/ panisara.l@bu.ac.th หรือดีที่สุดล็อกอินด้วย buqa@bu.ac.th)</strong><br />
+              - เรียกใช้งานในฐานะ: <strong className="text-[#2E1F47]">ฉัน (บัญชีของคุณ/ panisara.l@bu.ac.th หรือดีที่สุดล็อกอินด้วย buqa@bu.ac.th)</strong><br />
               - ผู้เข้าถึง: <strong className="text-[#EA580C]">ทุกคน (Anyone)</strong>
             </p>
-            <div className="mt-2.5 bg-[#F5F7FA] border border-[#E2E8F0] p-3 rounded-xl text-slate-700 text-xs leading-relaxed">
-              <span className="font-bold text-[#071A4B]">วิธีส่งอีเมลจาก "buqa@bu.ac.th" ทุกครั้ง:</span><br />
-              • <strong className="underline">วิธีที่ 1 (ง่ายที่สุด):</strong> ล็อกอินเข้าระบบ Google Apps Script ด้วยบัญชี <strong className="text-[#071A4B]">buqa@bu.ac.th</strong> โดยตรงและทำการบันทึก+Deploy ด้วยสคริปต์นี้<br />
-              • <strong className="underline">วิธีที่ 2 (ส่งแทน):</strong> หากยังต้องการล็อกอินผ่านบัญชีของตนเอง ให้เพิ่มอีเมล <strong className="font-semibold text-[#071A4B]">buqa@bu.ac.th</strong> เข้าเป็นอีเมลสำรองในส่วน <strong className="text-[#071A4B]">"ส่งอีเมลในนามของ... (Send mail as)"</strong> ของผู้รับสิทธิ์ส่งก่อน จากนั้นระบบจะสลับบัญชีผู้ส่งไปยัง buqa@bu.ac.th ให้ปลายทางโดยอัตโนมัติ
+            <div className="mt-2.5 bg-[#FAF8F5] border border-[#E9E4F5] p-3 rounded-2xl text-[#4C3575] text-xs leading-relaxed">
+              <span className="font-bold text-[#2E1F47]">วิธีส่งอีเมลจาก "buqa@bu.ac.th" ทุกครั้ง:</span><br />
+              • <strong className="underline">วิธีที่ 1 (ง่ายที่สุด):</strong> ล็อกอินเข้าระบบ Google Apps Script ด้วยบัญชี <strong className="text-[#2E1F47]">buqa@bu.ac.th</strong> โดยตรงและทำการบันทึก+Deploy ด้วยสคริปต์นี้<br />
+              • <strong className="underline">วิธีที่ 2 (ส่งแทน):</strong> หากยังต้องการล็อกอินผ่านบัญชีของตนเอง ให้เพิ่มอีเมล <strong className="font-semibold text-[#2E1F47]">buqa@bu.ac.th</strong> เข้าเป็นอีเมลสำรองในส่วน <strong className="text-[#2E1F47]">"ส่งอีเมลในนามของ... (Send mail as)"</strong> ของผู้รับสิทธิ์ส่งก่อน จากนั้นระบบจะสลับบัญชีผู้ส่งไปยัง buqa@bu.ac.th ให้ปลายทางโดยอัตโนมัติ
             </div>
-            <div className="mt-2 bg-rose-50 border border-rose-200 p-3 rounded-xl text-rose-900 text-xs leading-relaxed">
+            <div className="mt-2 bg-rose-50 border border-rose-200 p-3 rounded-2xl text-rose-900 text-xs leading-relaxed">
               <span className="font-bold">ข้อควรระวังสูงสุด (สาเหตุหลักที่ผู้อื่นไม่ได้รับเมล):</span> ต้องกำหนดให้ผู้เข้าถึงเป็น <strong className="underline">ทุกคน (Anyone)</strong> เสมอ! 
               หากคุณเลือก "เฉพาะฉัน (Only myself)" จะมีเพียงตัวคุณคนเดียวเท่านั้นที่ได้รับเมลเวลากดทดสอบ แต่เมื่ออาจารย์หรือบุคลากรท่านอื่นเข้ามาลงทะเบียนจริง เบราว์เซอร์ของพวกเขาจะไม่สามารถเข้าถึงลิงก์นี้ได้ และระบบจะไม่ส่งอีเมลแต่อย่างใด
             </div>
@@ -534,22 +534,22 @@ function doPost(e) {
         </div>
 
         <div className="flex gap-3">
-          <div className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-[#071A4B] text-white font-bold text-xs tabular-nums">
+          <div className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-[#7C3AED] text-white font-bold text-xs tabular-nums">
             4
           </div>
           <div>
-            <p className="font-bold text-[#071A4B]">คัดลอก URL มากรอกในตั้งค่าเว็บนี้</p>
-            <p className="text-slate-600">คัดลอก "URL เว็บแอป" ที่ได้จากการ Deploy แล้วคลิกที่ <strong className="text-[#071A4B]">"ตั้งค่าเว็บบริการส่งเมล"</strong> ด้านล่างเพื่อบันทึกระบบ</p>
+            <p className="font-bold text-[#2E1F47]">คัดลอก URL มากรอกในตั้งค่าเว็บนี้</p>
+            <p className="text-[#4C3575]">คัดลอก "URL เว็บแอป" ที่ได้จากการ Deploy แล้วคลิกที่ <strong className="text-[#2E1F47]">"ตั้งค่าเว็บบริการส่งเมล"</strong> ด้านล่างเพื่อบันทึกระบบ</p>
           </div>
         </div>
       </div>
 
       {/* Code box */}
-      <div className="relative border border-white/10 rounded-2xl overflow-hidden bg-[#071A4B] text-slate-100 font-mono text-xs max-h-60 overflow-y-auto mb-4" id="gas-code-box">
-        <div className="sticky top-0 right-0 p-2.5 flex justify-end bg-[#0D2566]/95 backdrop-blur border-b border-white/10">
+      <div className="relative border border-[#DDD6FE] rounded-2xl overflow-hidden bg-[#2E1F47] text-slate-100 font-mono text-xs max-h-60 overflow-y-auto mb-4" id="gas-code-box">
+        <div className="sticky top-0 right-0 p-2.5 flex justify-end bg-[#3B2663]/95 backdrop-blur border-b border-white/10">
           <button
             onClick={copyToClipboard}
-            className="flex items-center gap-1.5 px-4 py-1.5 bg-[#F97316] hover:bg-[#EA580C] text-white font-sans font-bold rounded-full text-xs transition duration-150 cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-1.5 bg-[#EA580C] hover:bg-[#C2410C] text-white font-sans font-bold rounded-full text-xs transition duration-150 cursor-pointer"
             id="btn-copy-gas-code"
           >
             {copied ? (
@@ -570,10 +570,10 @@ function doPost(e) {
         </pre>
       </div>
 
-      <div className="bg-[#F5F7FA] border border-[#E2E8F0] rounded-xl p-3.5 text-slate-700 text-xs flex gap-2.5 items-start">
-        <HelpCircle className="h-4 w-4 text-[#F97316] flex-shrink-0 mt-0.5" />
+      <div className="bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl p-3.5 text-[#4C3575] text-xs flex gap-2.5 items-start">
+        <HelpCircle className="h-4 w-4 text-[#EA580C] flex-shrink-0 mt-0.5" />
         <div>
-          <strong className="text-[#071A4B]">โหมดทดสอบจำลอง (Simulation Mode)</strong>: หากท่านยังไม่ได้นำไปติดตั้ง 
+          <strong className="text-[#2E1F47]">โหมดทดสอบจำลอง (Simulation Mode)</strong>: หากท่านยังไม่ได้นำไปติดตั้ง 
           ระบบจะทำการจำลองการส่งข้อมูลและแจ้งประวัติการส่งเมลออกมาทางหน้าจอโดยอัตโนมัติ เพื่อให้ท่านทดลองระบบได้ทันที
         </div>
       </div>

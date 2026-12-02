@@ -373,20 +373,20 @@ export default function VisualHtmlEditor({
   return (
     <div
       id={id}
-      className="border border-[#E2E8F0] focus-within:border-[#071A4B] rounded-2xl bg-white shadow-xs transition-colors flex flex-col"
+      className="border border-[#E9E4F5] focus-within:border-[#7C3AED] rounded-3xl bg-white shadow-xs transition-colors flex flex-col"
     >
       {/* Compact Formatting & Variable Toolbar */}
-      <div className="bg-[#F5F7FA] border-b border-[#E2E8F0] px-2.5 py-2 rounded-t-2xl flex flex-wrap items-center justify-between gap-2">
+      <div className="bg-[#F5F3FF] border-b border-[#E9E4F5] px-2.5 py-2 rounded-t-3xl flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1">
           {/* Formatting Buttons (Active in Visual Mode) */}
-          <div className={`flex items-center gap-0.5 bg-white border border-[#E2E8F0] rounded-xl p-0.5 ${mode === 'source' ? 'opacity-45 pointer-events-none' : ''}`}>
+          <div className={`flex items-center gap-0.5 bg-white border border-[#E9E4F5] rounded-xl p-0.5 ${mode === 'source' ? 'opacity-45 pointer-events-none' : ''}`}>
             <button
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
                 applyFormat('bold');
               }}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#071A4B] hover:bg-[#F5F7FA] transition cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#2E1F47] hover:bg-[#EDE9FE] transition cursor-pointer"
               title="ตัวหนา (Bold)"
               aria-label="ตัวหนา"
             >
@@ -398,7 +398,7 @@ export default function VisualHtmlEditor({
                 e.preventDefault();
                 applyFormat('italic');
               }}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#071A4B] hover:bg-[#F5F7FA] transition cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#2E1F47] hover:bg-[#EDE9FE] transition cursor-pointer"
               title="ตัวเอียง (Italic)"
               aria-label="ตัวเอียง"
             >
@@ -410,7 +410,7 @@ export default function VisualHtmlEditor({
                 e.preventDefault();
                 applyFormat('underline');
               }}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#071A4B] hover:bg-[#F5F7FA] transition cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#2E1F47] hover:bg-[#EDE9FE] transition cursor-pointer"
               title="ขีดเส้นใต้ (Underline)"
               aria-label="ขีดเส้นใต้"
             >
@@ -419,29 +419,29 @@ export default function VisualHtmlEditor({
           </div>
 
           {/* Text Color Swatches */}
-          <div className={`flex items-center gap-0.5 bg-white border border-[#E2E8F0] rounded-xl p-0.5 ${mode === 'source' ? 'opacity-45 pointer-events-none' : ''}`}>
+          <div className={`flex items-center gap-0.5 bg-white border border-[#E9E4F5] rounded-xl p-0.5 ${mode === 'source' ? 'opacity-45 pointer-events-none' : ''}`}>
             <button
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
-                applyFormat('foreColor', '#071A4B');
+                applyFormat('foreColor', '#2E1F47');
               }}
-              className="h-7 px-2 rounded-lg flex items-center gap-1 text-[10px] font-extrabold text-[#071A4B] hover:bg-[#F5F7FA] transition cursor-pointer"
-              title="สีน้ำเงินกรมท่า (Navy #071A4B)"
+              className="h-7 px-2 rounded-lg flex items-center gap-1 text-[10px] font-extrabold text-[#2E1F47] hover:bg-[#EDE9FE] transition cursor-pointer"
+              title="สีม่วงเข้ม (Deep Lavender #2E1F47)"
             >
-              <span className="w-2.5 h-2.5 rounded-full bg-[#071A4B] border border-black/10" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[#2E1F47] border border-black/10" />
               <span>A</span>
             </button>
             <button
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
-                applyFormat('foreColor', '#F97316');
+                applyFormat('foreColor', '#EA580C');
               }}
-              className="h-7 px-2 rounded-lg flex items-center gap-1 text-[10px] font-extrabold text-[#F97316] hover:bg-orange-50 transition cursor-pointer"
-              title="สีส้ม (Orange #F97316)"
+              className="h-7 px-2 rounded-lg flex items-center gap-1 text-[10px] font-extrabold text-[#EA580C] hover:bg-[#FFF4EC] transition cursor-pointer"
+              title="สีส้มพีช (Warm Orange #EA580C)"
             >
-              <span className="w-2.5 h-2.5 rounded-full bg-[#F97316] border border-black/10" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[#EA580C] border border-black/10" />
               <span>A</span>
             </button>
             <button
@@ -450,8 +450,8 @@ export default function VisualHtmlEditor({
                 e.preventDefault();
                 applyFormat('foreColor', '#334155');
               }}
-              className="h-7 px-2 rounded-lg flex items-center gap-1 text-[10px] font-extrabold text-[#334155] hover:bg-[#F5F7FA] transition cursor-pointer"
-              title="สีเทาเข้ม (Dark Gray #334155)"
+              className="h-7 px-2 rounded-lg flex items-center gap-1 text-[10px] font-extrabold text-[#334155] hover:bg-[#FAF8F5] transition cursor-pointer"
+              title="สีเทาเข้ม (Dark Slate #334155)"
             >
               <span className="w-2.5 h-2.5 rounded-full bg-[#334155] border border-black/10" />
               <span>A</span>
@@ -459,14 +459,14 @@ export default function VisualHtmlEditor({
           </div>
 
           {/* Alignment Controls */}
-          <div className={`flex items-center gap-0.5 bg-white border border-[#E2E8F0] rounded-xl p-0.5 ${mode === 'source' ? 'opacity-45 pointer-events-none' : ''}`}>
+          <div className={`flex items-center gap-0.5 bg-white border border-[#E9E4F5] rounded-xl p-0.5 ${mode === 'source' ? 'opacity-45 pointer-events-none' : ''}`}>
             <button
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
                 applyFormat('justifyLeft');
               }}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#071A4B] hover:bg-[#F5F7FA] transition cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#2E1F47] hover:bg-[#EDE9FE] transition cursor-pointer"
               title="จัดชิดซ้าย"
               aria-label="จัดชิดซ้าย"
             >
@@ -478,7 +478,7 @@ export default function VisualHtmlEditor({
                 e.preventDefault();
                 applyFormat('justifyCenter');
               }}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#071A4B] hover:bg-[#F5F7FA] transition cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#2E1F47] hover:bg-[#EDE9FE] transition cursor-pointer"
               title="จัดกึ่งกลาง"
               aria-label="จัดกึ่งกลาง"
             >
@@ -490,7 +490,7 @@ export default function VisualHtmlEditor({
                 e.preventDefault();
                 applyFormat('justifyRight');
               }}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#071A4B] hover:bg-[#F5F7FA] transition cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#2E1F47] hover:bg-[#EDE9FE] transition cursor-pointer"
               title="จัดชิดขวา"
               aria-label="จัดชิดขวา"
             >
@@ -507,7 +507,7 @@ export default function VisualHtmlEditor({
                 saveSelection();
               }}
               onClick={() => setShowVarMenu((prev) => !prev)}
-              className="h-8 px-3 rounded-full bg-[#F97316] hover:bg-[#EA580C] text-white text-[11px] font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+              className="h-8 px-3 rounded-full bg-[#EA580C] hover:bg-[#C2410C] text-white text-[11px] font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
               title="แทรกตัวแปรอัตโนมัติลงในตำแหน่งเคอร์เซอร์"
             >
               <Sparkles className="h-3 w-3" />
@@ -516,8 +516,8 @@ export default function VisualHtmlEditor({
             </button>
 
             {showVarMenu && (
-              <div className="absolute left-0 mt-1.5 w-64 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl z-40 py-1.5 max-h-64 overflow-y-auto">
-                <div className="px-3 py-1.5 border-b border-[#E2E8F0] text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <div className="absolute left-0 mt-1.5 w-64 bg-white border border-[#E9E4F5] rounded-2xl shadow-xl z-40 py-1.5 max-h-64 overflow-y-auto">
+                <div className="px-3 py-1.5 border-b border-[#E9E4F5] text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
                   คลิกเพื่อแทรกตัวแปรอัตโนมัติ
                 </div>
                 {variables.map((v) => (
@@ -526,10 +526,10 @@ export default function VisualHtmlEditor({
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleInsertVariable(v.token)}
-                    className="w-full text-left px-3 py-2 hover:bg-orange-50/70 flex items-center justify-between gap-2 text-xs transition cursor-pointer"
+                    className="w-full text-left px-3 py-2 hover:bg-[#FFF4EC]/80 flex items-center justify-between gap-2 text-xs transition cursor-pointer"
                   >
-                    <span className="font-semibold text-[#071A4B] truncate">{v.label}</span>
-                    <code className="text-[10px] font-mono font-bold text-[#EA580C] bg-orange-50 px-1.5 py-0.5 rounded border border-orange-200 shrink-0">
+                    <span className="font-semibold text-[#2E1F47] truncate">{v.label}</span>
+                    <code className="text-[10px] font-mono font-bold text-[#9A3412] bg-[#FFF4EC] px-1.5 py-0.5 rounded border border-[#FED7AA] shrink-0">
                       {v.token}
                     </code>
                   </button>
@@ -545,22 +545,22 @@ export default function VisualHtmlEditor({
             <button
               type="button"
               onClick={handleReset}
-              className="h-8 px-2.5 rounded-full bg-white border border-[#E2E8F0] hover:border-[#071A4B] text-[#071A4B] text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+              className="h-8 px-2.5 rounded-full bg-white border border-[#E9E4F5] hover:border-[#7C3AED] text-[#2E1F47] text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
               title={resetLabel}
             >
-              <RotateCcw className="h-3 w-3 text-[#F97316]" />
+              <RotateCcw className="h-3 w-3 text-[#EA580C]" />
               <span>คืนค่าข้อความเริ่มต้น</span>
             </button>
           )}
 
-          <div className="inline-flex bg-white border border-[#E2E8F0] p-0.5 rounded-full text-[10px]">
+          <div className="inline-flex bg-white border border-[#E9E4F5] p-0.5 rounded-full text-[10px]">
             <button
               type="button"
               onClick={() => handleSwitchMode('visual')}
               className={`px-2.5 py-1 rounded-full font-bold flex items-center gap-1 transition cursor-pointer ${
                 mode === 'visual'
-                  ? 'bg-[#071A4B] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-[#071A4B]'
+                  ? 'bg-[#7C3AED] text-white shadow-xs'
+                  : 'text-[#4C3575] hover:text-[#2E1F47]'
               }`}
             >
               <Eye className="h-3 w-3" />
@@ -571,8 +571,8 @@ export default function VisualHtmlEditor({
               onClick={() => handleSwitchMode('source')}
               className={`px-2.5 py-1 rounded-full font-bold flex items-center gap-1 transition cursor-pointer ${
                 mode === 'source'
-                  ? 'bg-[#F97316] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-[#071A4B]'
+                  ? 'bg-[#EA580C] text-white shadow-xs'
+                  : 'text-[#4C3575] hover:text-[#2E1F47]'
               }`}
             >
               <Code2 className="h-3 w-3" />
@@ -584,7 +584,7 @@ export default function VisualHtmlEditor({
 
       {/* Editor Surface */}
       {mode === 'visual' ? (
-        <div className="relative rounded-b-2xl bg-white">
+        <div className="relative rounded-b-3xl bg-white">
           {isEmpty && (
             <div className="pointer-events-none absolute inset-x-4 top-3.5 text-xs text-slate-400 font-sans select-none">
               {placeholder}
@@ -605,7 +605,7 @@ export default function VisualHtmlEditor({
               emitFromEditor();
             }}
             onPaste={handlePaste}
-            className={`w-full ${minHeightClass} ${maxHeightClass} overflow-y-auto overflow-x-hidden p-4 text-sm text-[#071A4B] font-sans leading-relaxed focus:outline-none rounded-b-2xl [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:w-full [&_a]:text-[#F97316] [&_a]:underline`}
+            className={`w-full ${minHeightClass} ${maxHeightClass} overflow-y-auto overflow-x-hidden p-4 text-sm text-[#2E1F47] font-sans leading-relaxed focus:outline-none rounded-b-3xl [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_table]:w-full [&_a]:text-[#EA580C] [&_a]:underline`}
           />
         </div>
       ) : (
@@ -620,7 +620,7 @@ export default function VisualHtmlEditor({
             }
           }}
           placeholder={placeholder}
-          className={`w-full ${minHeightClass} ${maxHeightClass} bg-[#F5F7FA] p-3.5 rounded-b-2xl text-xs text-[#071A4B] font-mono leading-relaxed focus:outline-none resize-y`}
+          className={`w-full ${minHeightClass} ${maxHeightClass} bg-[#FAF8F5] p-3.5 rounded-b-3xl text-xs text-[#2E1F47] font-mono leading-relaxed focus:outline-none resize-y`}
         />
       )}
     </div>

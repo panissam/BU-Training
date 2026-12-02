@@ -39,8 +39,12 @@
         "title": { "type": "string", "description": "Topic or title of the training" },
         "speaker": { "type": "string", "description": "Name of guest speaker or instructor" },
         "date": { "type": "string", "description": "Date of training (YYYY-MM-DD)" },
+        "endDate": { "type": "string", "description": "Optional end date of training (YYYY-MM-DD)" },
         "time": { "type": "string", "description": "Time range of training" },
         "location": { "type": "string", "description": "Room, building or link" },
+        "hours": { "type": "number", "description": "Training credit hours" },
+        "meetingUrl": { "type": "string", "description": "Online meeting link (Zoom/MS Teams)" },
+        "targetDepartments": { "type": "array", "items": { "type": "string" }, "description": "Targeted departments or faculties" },
         "description": { "type": "string", "description": "Detailed syllabus or info" },
         "posterUrl": { "type": "string", "description": "Promotional poster or banner image URL" },
         "qrOpened": { "type": "boolean", "description": "Whether check-in QR Code is active right now" },
@@ -50,7 +54,26 @@
         "createdBy": { "type": "string", "description": "Admin user who created this" },
         "visible": { "type": "boolean", "description": "Whether this course is visible to participants" },
         "registeredCount": { "type": "integer", "description": "Number of users currently registered" },
-        "maxSeats": { "type": "integer", "description": "Maximum number of seats available for this course. Zero or undefined means unlimited" }
+        "maxSeats": { "type": "integer", "description": "Maximum number of seats available for this course. Zero or undefined means unlimited" },
+        "requirePreQuestions": { "type": "boolean", "description": "Whether pre-registration notice and mandatory questions are enabled" },
+        "preRegistrationNotice": { "type": "string", "description": "Notice or terms shown to participants before completing registration" },
+        "requireNoticeAck": { "type": "boolean", "description": "Whether participants must check acknowledgment of the notice" },
+        "preQuestions": {
+          "type": "array",
+          "description": "List of custom pre-registration questions",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "question": { "type": "string" },
+              "type": { "type": "string", "enum": ["text", "textarea", "select"] },
+              "options": { "type": "array", "items": { "type": "string" } },
+              "required": { "type": "boolean" }
+            },
+            "required": ["id", "question", "type", "required"]
+          }
+        },
+        "allowDecline": { "type": "boolean", "description": "Whether participants are allowed to decline attendance with a reason" }
       },
       "required": ["title", "speaker", "date", "time", "location"]
     },
@@ -80,6 +103,23 @@
             "submittedAt": { "type": "string", "format": "date-time", "description": "Time feedback was submitted" }
           },
           "required": ["satisfaction"]
+        },
+        "preAnswers": {
+          "type": "object",
+          "description": "Map of pre-registration question IDs to participant answers"
+        },
+        "noticeAcknowledged": {
+          "type": "boolean",
+          "description": "Whether the participant acknowledged the pre-registration notice"
+        },
+        "attendanceStatus": {
+          "type": "string",
+          "enum": ["attending", "declined"],
+          "description": "Whether the participant confirmed attendance or declined with reason"
+        },
+        "declineReason": {
+          "type": "string",
+          "description": "Reason provided when attendanceStatus is declined"
         }
       },
       "required": ["courseId", "email", "personnelId", "name", "department"]
@@ -113,6 +153,28 @@
         "sentBy": { "type": "string", "description": "Email of admin who sent the campaign" }
       },
       "required": ["id", "courseId", "courseTitle", "subject", "message", "targetType", "recipientsCount", "sentAt", "sentBy"]
+    },
+    "EvaluationResponse": {
+      "title": "EvaluationResponse",
+      "description": "Imported post-training evaluation survey response stored separately from participant registrations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "courseId": { "type": "string" },
+        "respondentEmail": { "type": "string" },
+        "respondentName": { "type": "string" },
+        "personnelId": { "type": "string" },
+        "department": { "type": "string" },
+        "satisfaction": { "type": "number" },
+        "recommendation": { "type": "number" },
+        "part2Before": { "type": "number" },
+        "part2After": { "type": "number" },
+        "comments": { "type": "string" },
+        "source": { "type": "string", "enum": ["imported"] },
+        "originalIdentifier": { "type": "string" },
+        "importedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "respondentName", "department", "satisfaction", "source", "importedAt"]
     }
   },
   "firestore": {
@@ -131,6 +193,10 @@
     "registrations": {
       "schema": "Registration",
       "description": "Registrations, check-ins, and survey completions"
+    },
+    "evaluation_responses": {
+      "schema": "EvaluationResponse",
+      "description": "Imported satisfaction survey responses decoupled from registration records"
     },
     "settings": {
       "schema": "Setting",

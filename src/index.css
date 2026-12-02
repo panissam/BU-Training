@@ -6,18 +6,21 @@
   --font-display: "Plus Jakarta Sans", "Prompt", "Sarabun", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-navy-950: #071A4B;
-  --color-navy-900: #0A2463;
-  --color-navy-800: #0D2566;
-  --color-brand-orange: #F97316;
-  --color-brand-orange-hover: #EA580C;
+  --color-navy-950: #2E1F47;
+  --color-navy-900: #4C3575;
+  --color-navy-800: #6D28D9;
+  --color-brand-purple: #7C3AED;
+  --color-brand-purple-soft: #8B5CF6;
+  --color-brand-peach: #FB923C;
+  --color-brand-orange: #EA580C;
+  --color-brand-orange-hover: #C2410C;
 }
 
 @layer base {
   body {
     font-family: var(--font-sans);
-    background-color: #F5F7FA;
-    color: #071A4B;
+    background-color: #FAF8F5;
+    color: #2E1F47;
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -33,7 +36,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom scrollbars for a clean corporate feel */
+/* Custom scrollbars for a soft pastel corporate feel */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -44,12 +47,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
+  background: #DDD6FE;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8;
+  background: #A78BFA;
 }
 
 @media (prefers-reduced-motion: reduce) {
