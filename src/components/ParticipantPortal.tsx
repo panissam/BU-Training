@@ -21,6 +21,7 @@ import {
 } from '../utils/preAnswerValidation';
 import { isAttendingRegistration } from '../utils/csv';
 import { formatThaiDateRange } from '../utils/dateFormat';
+import { formatNoBreakHyphens, splitCourseTitleSegments } from '../utils/textFormat';
 
 const DEFAULT_REGISTER_SUBJECT = "ยืนยันการลงทะเบียนอบรม";
 
@@ -361,11 +362,11 @@ export default function ParticipantPortal({
 
       return text
         .replace(/{learner_name}/g, name)
-        .replace(/{course_title}/g, course.title)
+        .replace(/{course_title}/g, formatNoBreakHyphens(course.title))
         .replace(/{course_date}/g, formatThaiDateRange(course.date, course.endDate))
         .replace(/{course_time}/g, course.time)
-        .replace(/{course_location}/g, course.location)
-        .replace(/{course_description}/g, course.description || '')
+        .replace(/{course_location}/g, formatNoBreakHyphens(course.location))
+        .replace(/{course_description}/g, formatNoBreakHyphens(course.description || ''))
         .replace(/{register_link}/g, regLink)
         .replace(/{survey_link}/g, surveyLink)
         .replace(/{course_poster_url}/g, posterUrl)
@@ -1253,8 +1254,8 @@ export default function ParticipantPortal({
                             <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#EA580C]">
                               BU TRAINING
                             </span>
-                            <p className="font-bold text-[#2E1F47] text-base sm:text-lg mt-2.5 line-clamp-3 leading-snug max-w-[240px]">
-                              {course.title}
+                            <p className="font-bold text-[#2E1F47] text-base sm:text-lg mt-2.5 line-clamp-3 leading-snug max-w-[240px] whitespace-pre-line break-words">
+                              {formatNoBreakHyphens(course.title)}
                             </p>
                           </div>
                         )}
@@ -1299,15 +1300,26 @@ export default function ParticipantPortal({
                       <div>
                         {/* Title & Description */}
                         <h3
-                          className="text-xl md:text-2xl font-bold text-[#2E1F47] leading-snug tracking-tight"
+                          className="text-xl md:text-2xl font-bold text-[#2E1F47] leading-snug tracking-tight whitespace-pre-line break-words"
                           id={`title-course-${course.id}`}
                         >
-                          {course.title}
+                          {splitCourseTitleSegments(course.title).map((seg, segIdx) =>
+                            seg.isGrouped ? (
+                              <span
+                                key={segIdx}
+                                className="inline-block max-w-full md:whitespace-nowrap break-words"
+                              >
+                                {seg.text}
+                              </span>
+                            ) : (
+                              <React.Fragment key={segIdx}>{seg.text}</React.Fragment>
+                            )
+                          )}
                         </h3>
 
                         {course.description && course.description.trim() !== '' && (
-                          <p className="text-[#475569] text-sm md:text-base leading-relaxed mt-2.5 line-clamp-4">
-                            {course.description}
+                          <p className="text-[#475569] text-sm md:text-base leading-relaxed mt-2.5 line-clamp-4 whitespace-pre-line break-words">
+                            {formatNoBreakHyphens(course.description)}
                           </p>
                         )}
 
@@ -1343,7 +1355,7 @@ export default function ParticipantPortal({
                           <div className="flex items-start gap-2.5 text-sm text-[#475569]">
                             <MapPin className="h-4 w-4 text-[#7C3AED] shrink-0 mt-0.5" />
                             <span>
-                              สถานที่: <strong className="text-[#2E1F47] font-semibold whitespace-pre-wrap">{course.location}</strong>
+                              สถานที่: <strong className="text-[#2E1F47] font-semibold whitespace-pre-wrap break-words">{formatNoBreakHyphens(course.location)}</strong>
                             </span>
                           </div>
 
@@ -1354,7 +1366,7 @@ export default function ParticipantPortal({
                                 href={course.meetingUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="font-bold text-[#6D28D9] hover:text-[#EA580C] underline underline-offset-2 break-all"
+                                className="font-bold text-[#6D28D9] hover:text-[#EA580C] underline underline-offset-2 break-words"
                               >
                                 เข้าร่วมห้องอบรมออนไลน์ / ลิงก์รายละเอียด
                               </a>
@@ -1658,8 +1670,8 @@ export default function ParticipantPortal({
 
                         return (
                           <tr key={reg.id} className="hover:bg-[#FAF8F5] transition duration-150">
-                            <td className="py-3.5 px-4 font-bold text-[#2E1F47] max-w-sm">
-                              {matchedCourse?.title || reg.courseId}
+                            <td className="py-3.5 px-4 font-bold text-[#2E1F47] max-w-sm whitespace-pre-line break-words">
+                              {formatNoBreakHyphens(matchedCourse?.title || reg.courseId)}
                               <div className="flex flex-wrap gap-2 items-center mt-1.5">
                                 <p className="text-[10px] text-[#5B21B6] font-bold uppercase tracking-wide bg-[#F5F3FF] border border-[#DDD6FE] px-2 py-0.5 rounded-full w-fit tabular-nums">
                                   ID: {reg.courseId}
@@ -1684,7 +1696,7 @@ export default function ParticipantPortal({
                                 {matchedCourse?.time ? ` (${matchedCourse.time} น.)` : ''}
                               </div>
                               <div className="text-[#64748B]">
-                                <span className="whitespace-pre-wrap">{matchedCourse?.location || '-'}</span>
+                                <span className="whitespace-pre-wrap break-words">{formatNoBreakHyphens(matchedCourse?.location || '-')}</span>
                                 {matchedCourse?.hours && matchedCourse.hours > 0 ? ` · ${matchedCourse.hours} ชม.` : ''}
                               </div>
                             </td>
@@ -1820,8 +1832,8 @@ export default function ParticipantPortal({
                 <p>ได้ลงทะเบียนเข้าร่วมโครงการอบรมพัฒนาศักยภาพบุคลากรในหลักสูตร</p>
                 <div className="bg-white border border-[#E9E4F5] p-4 rounded-2xl shadow-xs">
                   <p className="text-[#EA580C] text-[11px] font-extrabold uppercase tracking-wider">หลักสูตรสัมมนาวิชาชีพ:</p>
-                  <p className="text-[#2E1F47] font-extrabold text-base mt-1 tracking-tight leading-snug">
-                    {activeCertCourse.title}
+                  <p className="text-[#2E1F47] font-extrabold text-base mt-1 tracking-tight leading-snug whitespace-pre-line break-words">
+                    {formatNoBreakHyphens(activeCertCourse.title)}
                   </p>
                   <p className="text-[11px] text-[#64748B] font-medium mt-1">
                     วิทยากรผู้บรรยาย: <strong className="text-[#2E1F47]">{activeCertCourse.speaker}</strong>
@@ -1933,9 +1945,9 @@ export default function ParticipantPortal({
                     {/* Email Meta */}
                     <div className="p-4 bg-white border-b border-[#E9E4F5] space-y-2">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                        <h4 className="text-xs font-extrabold text-[#2E1F47] leading-snug">
+                        <h4 className="text-xs font-extrabold text-[#2E1F47] leading-snug whitespace-pre-line break-words">
                           <span className="font-mono text-[#94A3B8] mr-1.5">[Subject]</span> 
-                          ยืนยันการลงทะเบียน: {course.title}
+                          ยืนยันการลงทะเบียน: {formatNoBreakHyphens(course.title)}
                         </h4>
                         <span className="text-[10px] font-mono text-[#64748B] bg-[#F8F7FC] border border-[#E9E4F5] px-2 py-0.5 rounded-full font-bold w-fit sm:self-start tabular-nums">
                           {new Date(reg.registeredAt).toLocaleString('th-TH')}
@@ -1963,7 +1975,7 @@ export default function ParticipantPortal({
                             <tbody>
                               <tr className="border-b border-[#E9E4F5] bg-white">
                                 <td className="p-2.5 font-bold text-[#2E1F47] w-1/3">หลักสูตร</td>
-                                <td className="p-2.5 font-medium text-[#2E1F47]">{course.title}</td>
+                                <td className="p-2.5 font-medium text-[#2E1F47] whitespace-pre-line break-words">{formatNoBreakHyphens(course.title)}</td>
                               </tr>
                               <tr className="border-b border-[#E9E4F5]">
                                 <td className="p-2.5 font-bold text-[#2E1F47]">วันที่จัดกิจกรรม</td>
@@ -1975,7 +1987,7 @@ export default function ParticipantPortal({
                               </tr>
                               <tr className="border-b border-[#E9E4F5]">
                                 <td className="p-2.5 font-bold text-[#2E1F47]">สถานที่</td>
-                                <td className="p-2.5 font-medium text-[#2E1F47]">{course.location}</td>
+                                <td className="p-2.5 font-medium text-[#2E1F47] whitespace-pre-wrap break-words">{formatNoBreakHyphens(course.location)}</td>
                               </tr>
                               <tr className="bg-white">
                                 <td className="p-2.5 font-bold text-[#2E1F47]">วิทยากรผู้บรรยาย</td>
@@ -2180,8 +2192,8 @@ export default function ParticipantPortal({
                 <h3 className="text-base sm:text-lg font-extrabold text-[#2E1F47] leading-snug">
                   ลงทะเบียน
                 </h3>
-                <p className="text-xs sm:text-sm text-[#4C3575] font-semibold leading-relaxed break-words">
-                  {preRegModalCourse.title}
+                <p className="text-xs sm:text-sm text-[#4C3575] font-semibold leading-relaxed whitespace-pre-line break-words">
+                  {formatNoBreakHyphens(preRegModalCourse.title)}
                 </p>
               </div>
               <button
@@ -2390,8 +2402,8 @@ export default function ParticipantPortal({
                   <h3 className="text-base sm:text-lg font-extrabold text-[#2E1F47] leading-snug">
                     แจ้งไม่สามารถเข้าร่วมอบรม
                   </h3>
-                  <p className="text-xs text-[#4C3575] font-medium truncate">
-                    หลักสูตร: <strong className="text-[#2E1F47]">{declineModalCourse.title}</strong>
+                  <p className="text-xs text-[#4C3575] font-medium whitespace-pre-line break-words">
+                    หลักสูตร: <strong className="text-[#2E1F47]">{formatNoBreakHyphens(declineModalCourse.title)}</strong>
                   </p>
                 </div>
                 <button
@@ -2415,7 +2427,7 @@ export default function ParticipantPortal({
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <MapPin className="h-3.5 w-3.5 text-[#7C3AED]" />
-                    <span className="whitespace-pre-wrap">{declineModalCourse.location}</span>
+                    <span className="whitespace-pre-wrap break-words">{formatNoBreakHyphens(declineModalCourse.location)}</span>
                   </span>
                 </div>
 

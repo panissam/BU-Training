@@ -19,6 +19,7 @@ import { downloadCSV, parsePersonnelCSV, getDisplayCurriculum, decodeCsvBuffer, 
 import { isImportedDummyParticipant, normalizeEvaluationResponseToUnified, UnifiedEvaluationRecord } from '../utils/participantFilter';
 import { validatePreAnswer, normalizePreAnswerText, validateDeclineReason, DECLINE_REASON_MIN_LENGTH } from '../utils/preAnswerValidation';
 import { formatThaiDateRange } from '../utils/dateFormat';
+import { formatNoBreakHyphens } from '../utils/textFormat';
 import AppsScriptGuide from './AppsScriptGuide';
 import { EvaluationImportModal, EvaluationImportResult } from './EvaluationImportModal';
 import { sendGasWebhook, GasWebhookResponse } from '../services/webhookService';
@@ -6818,21 +6819,21 @@ export default function AdminPortal({
                                       <span className="text-[#DDD6FE]" aria-hidden="true">·</span>
                                       <span className="text-[#4C3575] font-medium inline-flex items-center gap-1 truncate max-w-[260px]" title={course.location}>
                                         <MapPin className="w-3.5 h-3.5 text-[#5B21B6] shrink-0" />
-                                        <span className="truncate whitespace-pre">{course.location}</span>
+                                        <span className="truncate whitespace-pre">{formatNoBreakHyphens(course.location)}</span>
                                       </span>
                                     </>
                                   )}
                                 </div>
 
                                 <h3
-                                  className="font-extrabold text-[#2E1F47] text-base md:text-lg leading-snug line-clamp-2"
+                                  className="font-extrabold text-[#2E1F47] text-base md:text-lg leading-snug line-clamp-2 whitespace-pre-line break-words"
                                   id={`card-title-${course.id}`}
                                 >
-                                  {course.title}
+                                  {formatNoBreakHyphens(course.title)}
                                 </h3>
 
                                 {course.description && (
-                                  <p className="text-xs text-[#64748B] line-clamp-2 leading-relaxed">{course.description}</p>
+                                  <p className="text-xs text-[#64748B] line-clamp-2 leading-relaxed whitespace-pre-line break-words">{formatNoBreakHyphens(course.description)}</p>
                                 )}
 
                                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#4C3575] pt-0.5 tabular-nums">
@@ -7277,12 +7278,12 @@ export default function AdminPortal({
                               )}
                             </div>
                             
-                            <h3 className="font-extrabold text-[#2E1F47] text-sm md:text-base mt-2" id={`card-title-${course.id}`}>{course.title}</h3>
+                            <h3 className="font-extrabold text-[#2E1F47] text-sm md:text-base mt-2 whitespace-pre-line break-words" id={`card-title-${course.id}`}>{formatNoBreakHyphens(course.title)}</h3>
                             {course.description && (
-                              <p className="text-xs text-[#64748B] line-clamp-2 leading-relaxed">{course.description}</p>
+                              <p className="text-xs text-[#64748B] line-clamp-2 leading-relaxed whitespace-pre-line break-words">{formatNoBreakHyphens(course.description)}</p>
                             )}
                             <p className="text-xs text-[#4C3575] font-medium">
-                              วิทยากรวิพากย์: 👨‍🏫 <strong className="text-[#2E1F47]">{course.speaker}</strong> • ห้องจัดงานหลัก: 📍 <span className="whitespace-pre-wrap">{course.location}</span>
+                              วิทยากรวิพากย์: 👨‍🏫 <strong className="text-[#2E1F47]">{course.speaker}</strong> • ห้องจัดงานหลัก: 📍 <span className="whitespace-pre-wrap break-words">{formatNoBreakHyphens(course.location)}</span>
                               {course.meetingUrl && (
                                 <>
                                   {' • '}
