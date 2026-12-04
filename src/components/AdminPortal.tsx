@@ -697,6 +697,13 @@ export default function AdminPortal({
     declineReason: ''
   });
   const [editRegPreAnswers, setEditRegPreAnswers] = useState<Record<string, string>>({});
+  const [preAnswerDetailModal, setPreAnswerDetailModal] = useState<{
+    participantName: string;
+    personnelId: string;
+    email: string;
+    questionTitle: string;
+    answer: string;
+  } | null>(null);
   const [editingAdminState, setEditingAdminState] = useState<Admin | null>(null);
   const [editAdminForm, setEditAdminForm] = useState({
     email: '',
@@ -707,6 +714,49 @@ export default function AdminPortal({
     department: '',
     phone: ''
   });
+
+  const renderPreAnswerCell = (
+    answerRaw: string | undefined,
+    questionTitle: string,
+    participantName: string,
+    personnelId: string,
+    email: string
+  ) => {
+    const answerText = (answerRaw || '').trim();
+    if (!answerText) {
+      return <span className="text-[#94A3B8] text-[11px]">-</span>;
+    }
+    const isLong = answerText.length > 50 || answerText.includes('\n');
+    return (
+      <div className="space-y-1 max-w-[210px]">
+        <p
+          className="text-[11px] text-[#2E1F47] leading-relaxed line-clamp-2 break-words whitespace-pre-line"
+          title={isLong ? 'คลิก "ดูเพิ่มเติม" เพื่ออ่านข้อความเต็ม' : answerText}
+        >
+          {formatNoBreakHyphens(answerText)}
+        </p>
+        {isLong && (
+          <button
+            type="button"
+            onClick={() =>
+              setPreAnswerDetailModal({
+                participantName,
+                personnelId,
+                email,
+                questionTitle,
+                answer: answerText,
+              })
+            }
+            className="inline-flex items-center gap-1 text-[10px] font-bold text-[#6D28D9] hover:text-[#EA580C] bg-[#F5F3FF] hover:bg-[#FFF4EC] border border-[#DDD6FE] hover:border-[#FED7AA] px-2 py-0.5 rounded-full transition cursor-pointer"
+            title="คลิกเพื่อดูคำตอบฉบับเต็ม"
+          >
+            <Eye className="h-3 w-3 shrink-0" />
+            <span>ดูเพิ่มเติม</span>
+          </button>
+        )}
+      </div>
+    );
+  };
 
   const handleAddDate = () => {
     if (!tempDate) return;
@@ -7077,8 +7127,8 @@ export default function AdminPortal({
                                         <th className="py-2.5 px-3">อีเมลติดต่อ</th>
                                         <th className="py-2.5 px-3">หน่วยงาน / หลักสูตร</th>
                                         {(course.preQuestions || []).map((pq, pqIdx) => (
-                                          <th key={pq.id} className="py-2.5 px-3 text-[#EA580C] max-w-[180px]" title={pq.question}>
-                                            <span className="line-clamp-2">{pq.question || `คำถาม #${pqIdx + 1}`}</span>
+                                          <th key={pq.id} className="py-2.5 px-3 text-[#EA580C] w-[220px] min-w-[180px] max-w-[230px]" title={pq.question}>
+                                            <span className="line-clamp-2 whitespace-normal break-words">{formatNoBreakHyphens(pq.question || `คำถาม #${pqIdx + 1}`)}</span>
                                           </th>
                                         ))}
                                         <th className="py-2.5 px-3 text-center">สถานะการเข้าร่วม</th>
@@ -7117,11 +7167,15 @@ export default function AdminPortal({
                                                 </div>
                                               )}
                                             </td>
-                                            {(course.preQuestions || []).map((pq) => (
-                                              <td key={pq.id} className="py-2.5 px-3 text-[#2E1F47] max-w-[200px]">
-                                                <span className="whitespace-normal break-words text-[11px]">
-                                                  {participant.preAnswers?.[pq.id] || '-'}
-                                                </span>
+                                            {(course.preQuestions || []).map((pq, pqIdx) => (
+                                              <td key={pq.id} className="py-2.5 px-3 text-[#2E1F47] w-[220px] min-w-[180px] max-w-[230px] align-top">
+                                                {renderPreAnswerCell(
+                                                  participant.preAnswers?.[pq.id],
+                                                  pq.question || `คำถาม #${pqIdx + 1}`,
+                                                  displayName,
+                                                  displayId,
+                                                  displayEmail
+                                                )}
                                               </td>
                                             ))}
                                             <td className="py-2.5 px-3 text-center whitespace-nowrap">
@@ -7703,8 +7757,8 @@ export default function AdminPortal({
                                         <th className="p-3 text-center text-[#5B21B6]">รับทราบเงื่อนไข</th>
                                       )}
                                       {(course.preQuestions || []).map((pq, pqIdx) => (
-                                        <th key={pq.id} className="p-3 text-[#EA580C] max-w-[200px]" title={pq.question}>
-                                          <span className="line-clamp-2">{pq.question || `คำถาม #${pqIdx + 1}`}</span>
+                                        <th key={pq.id} className="p-3 text-[#EA580C] w-[220px] min-w-[180px] max-w-[230px]" title={pq.question}>
+                                          <span className="line-clamp-2 whitespace-normal break-words">{formatNoBreakHyphens(pq.question || `คำถาม #${pqIdx + 1}`)}</span>
                                         </th>
                                       ))}
                                       <th className="p-3 text-center">สถานะการเข้าร่วม</th>
@@ -7747,11 +7801,15 @@ export default function AdminPortal({
                                               )}
                                             </td>
                                           )}
-                                          {(course.preQuestions || []).map((pq) => (
-                                            <td key={pq.id} className="p-3 text-[#2E1F47] max-w-[220px]">
-                                              <span className="whitespace-normal break-words text-[11px]">
-                                                {participant.preAnswers?.[pq.id] || '-'}
-                                              </span>
+                                          {(course.preQuestions || []).map((pq, pqIdx) => (
+                                            <td key={pq.id} className="p-3 text-[#2E1F47] w-[220px] min-w-[180px] max-w-[230px] align-top">
+                                              {renderPreAnswerCell(
+                                                participant.preAnswers?.[pq.id],
+                                                pq.question || `คำถาม #${pqIdx + 1}`,
+                                                displayName,
+                                                displayId,
+                                                displayEmail
+                                              )}
                                             </td>
                                           ))}
                                           <td className="p-3 text-center whitespace-nowrap">
@@ -8649,17 +8707,17 @@ export default function AdminPortal({
                        <th className="py-4 px-3 text-center w-24">ลำดับสมัคร</th>
                        <th className="py-4 px-3 text-center w-24">ลำดับเช็คอิน</th>
                        <th className="py-4 px-3 w-32">รหัสบุคลากร</th>
-                       <th className="py-4 px-3">ชื่อ-นามสกุล</th>
-                       <th className="py-4 px-3">ตำแหน่ง</th>
-                       <th className="py-4 px-3">หน่วยงาน</th>
-                       <th className="py-4 px-3 text-[#EA580C]">หลักสูตร</th>
-                       <th className="py-4 px-3">อีเมล</th>
+                       <th className="py-4 px-3 min-w-[150px]">ชื่อ-นามสกุล</th>
+                       <th className="py-4 px-3 min-w-[130px] max-w-[200px]">ตำแหน่ง</th>
+                       <th className="py-4 px-3 min-w-[150px] max-w-[220px]">หน่วยงาน</th>
+                       <th className="py-4 px-3 text-[#EA580C] min-w-[170px] max-w-[240px]">หลักสูตร</th>
+                       <th className="py-4 px-3 min-w-[170px]">อีเมล</th>
                        {selectedCourse?.requireNoticeAck && (
                          <th className="py-4 px-3 text-center text-[#5B21B6]">รับทราบเงื่อนไข</th>
                        )}
                        {(selectedCourse?.preQuestions || []).map((pq, pqIdx) => (
-                         <th key={pq.id} className="py-4 px-3 text-[#EA580C] max-w-[180px]" title={pq.question}>
-                           <span className="line-clamp-2">{pq.question || `คำถาม #${pqIdx + 1}`}</span>
+                         <th key={pq.id} className="py-4 px-3 text-[#EA580C] w-[220px] min-w-[190px] max-w-[230px]" title={pq.question}>
+                           <span className="line-clamp-2 whitespace-normal break-words">{formatNoBreakHyphens(pq.question || `คำถาม #${pqIdx + 1}`)}</span>
                          </th>
                        ))}
                        <th className="py-4 px-3 text-center">สถานะการเข้าร่วม</th>
@@ -8716,11 +8774,15 @@ export default function AdminPortal({
                                )}
                              </td>
                            )}
-                           {(selectedCourse?.preQuestions || []).map((pq) => (
-                             <td key={pq.id} className="py-3 px-3 text-[#2E1F47] max-w-[220px]">
-                               <span className="whitespace-normal break-words text-[11px]">
-                                 {participant.preAnswers?.[pq.id] || '-'}
-                               </span>
+                           {(selectedCourse?.preQuestions || []).map((pq, pqIdx) => (
+                             <td key={pq.id} className="py-3 px-3 text-[#2E1F47] w-[220px] min-w-[190px] max-w-[230px] align-top">
+                               {renderPreAnswerCell(
+                                 participant.preAnswers?.[pq.id],
+                                 pq.question || `คำถาม #${pqIdx + 1}`,
+                                 displayName,
+                                 displayId,
+                                 displayEmail
+                               )}
                              </td>
                            ))}
                            <td className="py-3 px-3 text-center whitespace-nowrap">
@@ -15340,6 +15402,72 @@ export default function AdminPortal({
               >
                 {purgingDummies ? 'กำลังล้างข้อมูลตกค้าง...' : `ยืนยันล้างข้อมูล (${legacyDummyRegistrations.length} รายการ)`}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pre-Registration Answer Full-Text Modal */}
+      {preAnswerDetailModal && (
+        <div
+          className="fixed inset-0 z-[1000] bg-[#2E1F47]/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPreAnswerDetailModal(null)}
+          id="modal-pre-answer-detail"
+        >
+          <div
+            className="bg-white rounded-3xl border border-[#DDD6FE] shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 bg-[#F5F3FF] border-b border-[#DDD6FE] flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <span className="text-[10px] font-bold tracking-[0.14em] uppercase text-[#7C3AED] block">
+                  Participant Response
+                </span>
+                <h3 className="text-sm sm:text-base font-extrabold text-[#2E1F47] leading-snug">
+                  รายละเอียดคำตอบก่อนลงทะเบียน
+                </h3>
+                <p className="text-xs text-[#4C3575] font-semibold">
+                  {preAnswerDetailModal.participantName}{' '}
+                  <span className="text-[#64748B] font-normal tabular-nums">
+                    ({preAnswerDetailModal.personnelId} · {preAnswerDetailModal.email})
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreAnswerDetailModal(null)}
+                className="text-[#64748B] hover:text-[#2E1F47] p-2 rounded-full hover:bg-white transition cursor-pointer shrink-0"
+                aria-label="ปิดหน้าต่าง"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3">
+              <div className="space-y-1">
+                <p className="text-[11px] font-bold text-[#EA580C]">
+                  คำถาม:
+                </p>
+                <p className="text-xs font-bold text-[#2E1F47] leading-relaxed whitespace-pre-line break-words">
+                  {formatNoBreakHyphens(preAnswerDetailModal.questionTitle)}
+                </p>
+              </div>
+
+              <div className="bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl p-4 max-h-[45vh] overflow-y-auto">
+                <p className="text-xs sm:text-sm text-[#2E1F47] font-medium leading-relaxed whitespace-pre-wrap break-words">
+                  {formatNoBreakHyphens(preAnswerDetailModal.answer)}
+                </p>
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPreAnswerDetailModal(null)}
+                  className="px-5 py-2 bg-[#7C3AED] hover:bg-[#6D28D9] text-white rounded-full text-xs font-bold transition min-h-[38px] cursor-pointer"
+                >
+                  ปิดหน้าต่าง
+                </button>
+              </div>
             </div>
           </div>
         </div>

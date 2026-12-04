@@ -345,15 +345,15 @@ export default function App() {
                 id="landing-inner"
               >
                 {/* Branding Heading */}
-                <div className="text-center space-y-3 max-w-2xl" id="landing-brand">
+                <div className="text-center space-y-3.5 w-full max-w-4xl mx-auto flex flex-col items-center" id="landing-brand">
                   <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#64748B] flex items-center justify-center gap-2.5">
                     <span className="inline-block w-5 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
-                    <span>Bangkok University · Staff Development</span>
+                    <span>BANGKOK UNIVERSITY</span>
                   </p>
-                  <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight text-[#2E1F47] leading-[1.15]">
-                    BU Training <span className="text-[#7C3AED]">Management</span> System
+                  <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight text-[#1E1B4B] leading-[1.15] whitespace-nowrap">
+                    <span className="text-[#7C3AED]">BUQA</span> Training
                   </h1>
-                  <p className="text-[#4C3575] text-sm md:text-base font-medium max-w-xl mx-auto leading-relaxed" id="app-tagline">
+                  <p className="text-[#4C3575] text-[clamp(10.5px,2.8vw,16px)] font-medium mx-auto leading-relaxed whitespace-nowrap" id="app-tagline">
                     ระบบบริหารจัดการและลงทะเบียนการอบรมสำหรับคณาจารย์และบุคลากรมหาวิทยาลัยกรุงเทพ
                   </p>
                 </div>
@@ -391,8 +391,8 @@ export default function App() {
                         ลงชื่อเข้าใช้งาน<span className="text-[#7C3AED]">ระบบ</span>
                       </h2>
                     </div>
-                    <p className="text-xs text-[#64748B] leading-relaxed">
-                      กรุณาเข้าสู่ระบบด้วยบัญชี Google ของมหาวิทยาลัยกรุงเทพเพื่อเริ่มต้นใช้งาน
+                    <p className="text-[11px] sm:text-xs text-[#64748B] leading-relaxed whitespace-nowrap text-center">
+                      กรุณาเข้าสู่ระบบด้วยบัญชี Google ของมหาวิทยาลัยกรุงเทพ
                     </p>
                   </div>
 
