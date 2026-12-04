@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   collection, query, where, getDocs, doc, setDoc, updateDoc, deleteDoc,
   onSnapshot, serverTimestamp, getDoc, increment 
@@ -20,6 +20,7 @@ import {
   DECLINE_REASON_MIN_LENGTH,
 } from '../utils/preAnswerValidation';
 import { isAttendingRegistration } from '../utils/csv';
+import { formatThaiDateRange } from '../utils/dateFormat';
 
 const DEFAULT_REGISTER_SUBJECT = "ยืนยันการลงทะเบียนอบรม";
 
@@ -143,6 +144,7 @@ export default function ParticipantPortal({
   const [preRegModalCourse, setPreRegModalCourse] = useState<Course | null>(null);
   const [preAnswers, setPreAnswers] = useState<Record<string, string>>({});
   const [preAnswerTouched, setPreAnswerTouched] = useState<Record<string, boolean>>({});
+  const preRegInputRefs = useRef<Record<string, HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null>>({});
   const [declineModalCourse, setDeclineModalCourse] = useState<Course | null>(null);
   const [declineForm, setDeclineForm] = useState<{
     personnelId: string;
@@ -360,7 +362,7 @@ export default function ParticipantPortal({
       return text
         .replace(/{learner_name}/g, name)
         .replace(/{course_title}/g, course.title)
-        .replace(/{course_date}/g, course.date)
+        .replace(/{course_date}/g, formatThaiDateRange(course.date, course.endDate))
         .replace(/{course_time}/g, course.time)
         .replace(/{course_location}/g, course.location)
         .replace(/{course_description}/g, course.description || '')
@@ -508,12 +510,18 @@ export default function ParticipantPortal({
     if (!preRegModalCourse) return false;
     const questions = preRegModalCourse.preQuestions || [];
     return questions.every((q) => {
-      if (!q.required) return true;
       const ans = preAnswers[q.id] || '';
+      const hasTrimmed = ans.trim().length > 0;
+      if (!q.required) {
+        if ((q.type === 'text' || q.type === 'textarea') && hasTrimmed) {
+          return validatePreAnswer(ans).isValid;
+        }
+        return true;
+      }
       if (q.type === 'text' || q.type === 'textarea') {
         return validatePreAnswer(ans).isValid;
       }
-      return Boolean(ans.trim().length > 0);
+      return hasTrimmed;
     });
   })();
 
@@ -583,18 +591,23 @@ export default function ParticipantPortal({
     if (needsPreRegModal(course)) {
       const questions = course.preQuestions || [];
       for (const q of questions) {
-        if (!q.required) continue;
         const val = preRegData?.preAnswers?.[q.id] || '';
+        const hasTrimmed = val.trim().length > 0;
+        if (!q.required && !hasTrimmed) continue;
         if (q.type === 'text' || q.type === 'textarea') {
           const check = validatePreAnswer(val);
           if (!check.isValid) {
+            setPreAnswerTouched(prev => ({ ...prev, [q.id]: true }));
+            preRegInputRefs.current[q.id]?.focus();
             setPortalToast({
               type: 'error',
               message: `${q.question}: ${check.error}`,
             });
             return;
           }
-        } else if (!val.trim()) {
+        } else if (q.required && !hasTrimmed) {
+          setPreAnswerTouched(prev => ({ ...prev, [q.id]: true }));
+          preRegInputRefs.current[q.id]?.focus();
           setPortalToast({
             type: 'error',
             message: `กรุณาเลือกคำตอบสำหรับข้อ "${q.question}"`,
@@ -629,8 +642,11 @@ export default function ParticipantPortal({
     const sanitizedPreAnswers: Record<string, string> = {};
     if (preRegData?.preAnswers) {
       Object.entries(preRegData.preAnswers).forEach(([k, v]) => {
-        if (typeof v === 'string' && v.trim() !== '') {
-          sanitizedPreAnswers[k] = v.trim();
+        if (typeof v === 'string') {
+          const cleanVal = normalizePreAnswerText(v);
+          if (cleanVal !== '') {
+            sanitizedPreAnswers[k] = cleanVal;
+          }
         }
       });
     }
@@ -851,10 +867,10 @@ export default function ParticipantPortal({
       {/* Soft Pastel Lavender-Peach Header & Metric Highlight Banner */}
       <section className="bg-gradient-to-br from-[#F5F3FF] via-[#FDFBFF] to-[#FFF4EC] text-[#2E1F47] rounded-3xl p-6 md:p-8 shadow-sm border border-[#DDD6FE] border-b-2 border-b-[#FDBA74] mb-8 space-y-6" id="portal-header-banner">
         <header className="flex flex-col md:flex-row md:items-center justify-between gap-5 border-b border-[#E9E4F5] pb-6" id="portal-header">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-widest text-[#6D28D9] flex items-center gap-2.5">
-              <span className="inline-block w-5 h-0.5 bg-[#FB923C] rounded-full" aria-hidden="true" />
-              <span>BANGKOK UNIVERSITY · STAFF TRAINING PORTAL</span>
+          <div className="min-w-0">
+            <p className="text-[11px] sm:text-xs font-bold tracking-normal text-[#6D28D9] flex items-start sm:items-center gap-2.5 leading-snug">
+              <span className="inline-block w-5 h-0.5 bg-[#FB923C] rounded-full shrink-0 mt-2 sm:mt-0" aria-hidden="true" />
+              <span className="break-words">สำนักมาตรฐานคุณภาพการศึกษา Education Quality and Standards Office</span>
             </p>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-[#2E1F47] mt-2 tracking-tight">
               ระบบบริหารจัดการการอบรม{' '}
@@ -1317,8 +1333,7 @@ export default function ParticipantPortal({
                             <Calendar className="h-4 w-4 text-[#EA580C] shrink-0 mt-0.5" />
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
                               <span className="font-bold">
-                                วันที่อบรม: {course.date}
-                                {course.endDate && course.endDate !== course.date ? ` – ${course.endDate}` : ''}
+                                วันที่อบรม: {formatThaiDateRange(course.date, course.endDate)}
                               </span>
                               <span className="text-[#94A3B8]" aria-hidden="true">·</span>
                               <span className="text-[#475569] font-medium">เวลา: {course.time} น.</span>
@@ -1328,7 +1343,7 @@ export default function ParticipantPortal({
                           <div className="flex items-start gap-2.5 text-sm text-[#475569]">
                             <MapPin className="h-4 w-4 text-[#7C3AED] shrink-0 mt-0.5" />
                             <span>
-                              สถานที่: <strong className="text-[#2E1F47] font-semibold">{course.location}</strong>
+                              สถานที่: <strong className="text-[#2E1F47] font-semibold whitespace-pre-wrap">{course.location}</strong>
                             </span>
                           </div>
 
@@ -1422,20 +1437,22 @@ export default function ParticipantPortal({
                                 ดูอีเมลยืนยันการลงทะเบียน
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => setShowCertCourse(course)}
-                              className="bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold pl-5 pr-2.5 py-2 rounded-full text-xs sm:text-sm transition duration-150 shadow-xs inline-flex items-center gap-3 min-h-[42px] cursor-pointer whitespace-nowrap shrink-0"
-                              id={`btn-cert-${course.id}`}
-                            >
-                              <span className="flex items-center gap-2">
-                                <Award className="h-4 w-4 text-[#FDBA74]" />
-                                <span>พิมพ์วุฒิบัตร</span>
-                              </span>
-                              <span className="w-7 h-7 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
-                                <ArrowRight className="h-3.5 w-3.5" />
-                              </span>
-                            </button>
+                            {course?.hasCertificate === true && (
+                              <button
+                                type="button"
+                                onClick={() => setShowCertCourse(course)}
+                                className="bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-bold pl-5 pr-2.5 py-2 rounded-full text-xs sm:text-sm transition duration-150 shadow-xs inline-flex items-center gap-3 min-h-[42px] cursor-pointer whitespace-nowrap shrink-0"
+                                id={`btn-cert-${course.id}`}
+                              >
+                                <span className="flex items-center gap-2">
+                                  <Award className="h-4 w-4 text-[#FDBA74]" />
+                                  <span>พิมพ์วุฒิบัตร</span>
+                                </span>
+                                <span className="w-7 h-7 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
+                                  <ArrowRight className="h-3.5 w-3.5" />
+                                </span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -1663,12 +1680,11 @@ export default function ParticipantPortal({
                             </td>
                             <td className="py-3.5 px-4 text-xs text-[#475569] tabular-nums space-y-0.5">
                               <div className="font-bold text-[#2E1F47]">
-                                {matchedCourse?.date || '-'}
-                                {matchedCourse?.endDate && matchedCourse.endDate !== matchedCourse.date ? ` – ${matchedCourse.endDate}` : ''}
+                                {formatThaiDateRange(matchedCourse?.date, matchedCourse?.endDate)}
                                 {matchedCourse?.time ? ` (${matchedCourse.time} น.)` : ''}
                               </div>
                               <div className="text-[#64748B]">
-                                {matchedCourse?.location || '-'}
+                                <span className="whitespace-pre-wrap">{matchedCourse?.location || '-'}</span>
                                 {matchedCourse?.hours && matchedCourse.hours > 0 ? ` · ${matchedCourse.hours} ชม.` : ''}
                               </div>
                             </td>
@@ -1696,7 +1712,7 @@ export default function ParticipantPortal({
                               <div className="flex flex-wrap items-center justify-center gap-2">
                                 {rowAttending ? (
                                   <>
-                                    {matchedCourse && (
+                                    {matchedCourse?.hasCertificate === true && (
                                       <button
                                         type="button"
                                         onClick={() => setShowCertCourse(matchedCourse)}
@@ -1756,7 +1772,12 @@ export default function ParticipantPortal({
       )}
 
       {/* CERTIFICATE MODAL */}
-      {showCertCourse && (
+      {(() => {
+        const activeCertCourse = showCertCourse
+          ? courses.find((c) => c.id === showCertCourse.id) ?? showCertCourse
+          : null;
+        if (!activeCertCourse || activeCertCourse?.hasCertificate !== true) return null;
+        return (
         <div className="fixed inset-0 z-50 bg-[#2E1F47]/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-2xl w-full p-8 shadow-2xl border border-[#DDD6FE] border-b-4 border-b-[#FB923C] relative overflow-hidden flex flex-col items-center">
             
@@ -1800,18 +1821,17 @@ export default function ParticipantPortal({
                 <div className="bg-white border border-[#E9E4F5] p-4 rounded-2xl shadow-xs">
                   <p className="text-[#EA580C] text-[11px] font-extrabold uppercase tracking-wider">หลักสูตรสัมมนาวิชาชีพ:</p>
                   <p className="text-[#2E1F47] font-extrabold text-base mt-1 tracking-tight leading-snug">
-                    {showCertCourse.title}
+                    {activeCertCourse.title}
                   </p>
                   <p className="text-[11px] text-[#64748B] font-medium mt-1">
-                    วิทยากรผู้บรรยาย: <strong className="text-[#2E1F47]">{showCertCourse.speaker}</strong>
-                    {showCertCourse.hours && showCertCourse.hours > 0 ? ` · จำนวน ${showCertCourse.hours} ชั่วโมง` : ''}
+                    วิทยากรผู้บรรยาย: <strong className="text-[#2E1F47]">{activeCertCourse.speaker}</strong>
+                    {activeCertCourse.hours && activeCertCourse.hours > 0 ? ` · จำนวน ${activeCertCourse.hours} ชั่วโมง` : ''}
                   </p>
                 </div>
               </div>
 
               <p className="text-xs text-[#64748B] pt-2 font-medium tabular-nums">
-                จัดขึ้นวันที่ {showCertCourse.date}
-                {showCertCourse.endDate && showCertCourse.endDate !== showCertCourse.date ? ` – ${showCertCourse.endDate}` : ''} ณ Bangkok University
+                จัดขึ้นวันที่ {formatThaiDateRange(activeCertCourse.date, activeCertCourse.endDate)} ณ Bangkok University
               </p>
             </div>
 
@@ -1830,7 +1850,7 @@ export default function ParticipantPortal({
                   <span className="font-bold text-[#9A3412] text-[10px] border border-[#FED7AA] px-2.5 py-0.5 rounded-full select-none bg-[#FFF4EC] uppercase tracking-wider">CERTIFIED</span>
                 </div>
                 <p className="font-bold text-[#2E1F47]">วิทยากรเจ้าของโครงการ</p>
-                <p className="text-[10px] text-[#94A3B8]">{showCertCourse.speaker}</p>
+                <p className="text-[10px] text-[#94A3B8]">{activeCertCourse.speaker}</p>
               </div>
             </div>
 
@@ -1848,7 +1868,8 @@ export default function ParticipantPortal({
             </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* REGISTRATION EMAIL CONFIRMATION MODAL */}
       {previewRegId && (
@@ -1946,7 +1967,7 @@ export default function ParticipantPortal({
                               </tr>
                               <tr className="border-b border-[#E9E4F5]">
                                 <td className="p-2.5 font-bold text-[#2E1F47]">วันที่จัดกิจกรรม</td>
-                                <td className="p-2.5 font-medium text-[#2E1F47] tabular-nums">{course.date}</td>
+                                <td className="p-2.5 font-medium text-[#2E1F47] tabular-nums">{formatThaiDateRange(course.date, course.endDate)}</td>
                               </tr>
                               <tr className="border-b border-[#E9E4F5] bg-white">
                                 <td className="p-2.5 font-bold text-[#2E1F47]">เวลาจัดอบรม</td>
@@ -2198,15 +2219,18 @@ export default function ParticipantPortal({
                     const rawValue = preAnswers[q.id] || '';
                     const isTextQuestion = q.type === 'text' || q.type === 'textarea';
                     const isRequiredText = Boolean(q.required && isTextQuestion);
-                    const validation = isRequiredText ? validatePreAnswer(rawValue) : { isValid: true };
+                    const hasTrimmedInput = rawValue.trim().length > 0;
+                    // Validate required text fields AND any non-empty optional text fields against gibberish
+                    const shouldValidateText = isTextQuestion && (isRequiredText || hasTrimmedInput);
+                    const validation = shouldValidateText ? validatePreAnswer(rawValue) : { isValid: true };
                     const hasInteracted = rawValue.length > 0 || Boolean(preAnswerTouched[q.id]);
-                    const showValid = isRequiredText && validation.isValid;
-                    const showInvalidBorder = isRequiredText && hasInteracted && !validation.isValid;
+                    const showError = shouldValidateText && hasInteracted && !validation.isValid;
+                    const showValid = shouldValidateText && validation.isValid;
 
-                    const inputBorderClass = showInvalidBorder
-                      ? 'border-[#DDD6FE] focus:border-[#7C3AED]'
+                    const inputBorderClass = showError
+                      ? 'border-red-500 ring-1 ring-red-500/20 focus:border-red-500'
                       : showValid
-                      ? 'border-emerald-400 focus:border-emerald-500'
+                      ? 'border-emerald-500 focus:border-emerald-500'
                       : 'border-[#DDD6FE] focus:border-[#7C3AED]';
 
                     return (
@@ -2218,6 +2242,9 @@ export default function ParticipantPortal({
 
                         {q.type === 'text' && (
                           <input
+                            ref={(el) => {
+                              preRegInputRefs.current[q.id] = el;
+                            }}
                             type="text"
                             value={rawValue}
                             onChange={(e) => {
@@ -2228,6 +2255,7 @@ export default function ParticipantPortal({
                             }}
                             onBlur={() => setPreAnswerTouched(prev => ({ ...prev, [q.id]: true }))}
                             placeholder="พิมพ์รายละเอียดคำตอบของท่าน..."
+                            aria-invalid={showError}
                             className={`w-full bg-white border px-3.5 py-2.5 rounded-xl text-xs sm:text-sm text-[#2E1F47] focus:outline-none min-h-[42px] transition ${inputBorderClass}`}
                             id={`prereg-input-${q.id}`}
                           />
@@ -2235,6 +2263,9 @@ export default function ParticipantPortal({
 
                         {q.type === 'textarea' && (
                           <textarea
+                            ref={(el) => {
+                              preRegInputRefs.current[q.id] = el;
+                            }}
                             rows={3}
                             value={rawValue}
                             onChange={(e) => {
@@ -2245,6 +2276,7 @@ export default function ParticipantPortal({
                             }}
                             onBlur={() => setPreAnswerTouched(prev => ({ ...prev, [q.id]: true }))}
                             placeholder="พิมพ์รายละเอียดคำตอบของท่าน..."
+                            aria-invalid={showError}
                             className={`w-full bg-white border px-3.5 py-2.5 rounded-xl text-xs sm:text-sm text-[#2E1F47] focus:outline-none transition ${inputBorderClass}`}
                             id={`prereg-textarea-${q.id}`}
                           />
@@ -2252,6 +2284,9 @@ export default function ParticipantPortal({
 
                         {q.type === 'select' && (
                           <select
+                            ref={(el) => {
+                              preRegInputRefs.current[q.id] = el;
+                            }}
                             value={rawValue}
                             onChange={(e) => setPreAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
                             className="w-full bg-white border border-[#DDD6FE] px-3.5 py-2.5 rounded-xl text-xs sm:text-sm text-[#2E1F47] focus:outline-none focus:border-[#7C3AED] min-h-[42px] font-medium"
@@ -2264,6 +2299,13 @@ export default function ParticipantPortal({
                               </option>
                             ))}
                           </select>
+                        )}
+
+                        {showError && (
+                          <p className="text-[11px] font-bold text-red-600 flex items-start gap-1.5 pt-0.5" id={`prereg-error-${q.id}`}>
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                            <span>{validation.error}</span>
+                          </p>
                         )}
                       </div>
                     );
@@ -2369,11 +2411,11 @@ export default function ParticipantPortal({
                 <div className="bg-[#FAF8F5] border border-[#E9E4F5] rounded-2xl p-3.5 text-xs text-[#475569] flex flex-wrap items-center gap-x-4 gap-y-1">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[#2E1F47] tabular-nums">
                     <Calendar className="h-3.5 w-3.5 text-[#EA580C]" />
-                    {declineModalCourse.date} ({declineModalCourse.time} น.)
+                    {formatThaiDateRange(declineModalCourse.date, declineModalCourse.endDate)} ({declineModalCourse.time} น.)
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <MapPin className="h-3.5 w-3.5 text-[#7C3AED]" />
-                    {declineModalCourse.location}
+                    <span className="whitespace-pre-wrap">{declineModalCourse.location}</span>
                   </span>
                 </div>
 

@@ -73,7 +73,8 @@
             "required": ["id", "question", "type", "required"]
           }
         },
-        "allowDecline": { "type": "boolean", "description": "Whether participants are allowed to decline attendance with a reason" }
+        "allowDecline": { "type": "boolean", "description": "Whether participants are allowed to decline attendance with a reason" },
+        "hasCertificate": { "type": "boolean", "description": "Whether this course issues a certificate for participants" }
       },
       "required": ["title", "speaker", "date", "time", "location"]
     },

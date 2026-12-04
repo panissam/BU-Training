@@ -63,6 +63,7 @@ export interface Course {
   requireNoticeAck?: boolean;
   preQuestions?: RegistrationQuestion[];
   allowDecline?: boolean;
+  hasCertificate?: boolean;
 }
 
 export interface SurveyQuestion {

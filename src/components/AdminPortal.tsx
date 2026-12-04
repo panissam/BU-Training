@@ -18,6 +18,7 @@ import { Course, Personnel, Registration, Admin, SurveyQuestion, EvaluationConfi
 import { downloadCSV, parsePersonnelCSV, getDisplayCurriculum, decodeCsvBuffer, getCoursePreQuestionHeaders, getRegistrationPreAnswerCells, isAttendingRegistration, getRegistrationAttendanceLabel, getRegistrationDeclineReason } from '../utils/csv';
 import { isImportedDummyParticipant, normalizeEvaluationResponseToUnified, UnifiedEvaluationRecord } from '../utils/participantFilter';
 import { validatePreAnswer, normalizePreAnswerText, validateDeclineReason, DECLINE_REASON_MIN_LENGTH } from '../utils/preAnswerValidation';
+import { formatThaiDateRange } from '../utils/dateFormat';
 import AppsScriptGuide from './AppsScriptGuide';
 import { EvaluationImportModal, EvaluationImportResult } from './EvaluationImportModal';
 import { sendGasWebhook, GasWebhookResponse } from '../services/webhookService';
@@ -637,7 +638,7 @@ export default function AdminPortal({
     registrationCloseTime: '', registeredCount: 0, targetPositions: [], targetDepartments: [], targetPersonnelIds: [],
     customSurveyUrl: '', visible: true, maxSeats: undefined, archived: false, restrictToTargets: false,
     requirePreQuestions: false, preRegistrationNotice: '', requireNoticeAck: false, preQuestions: [],
-    allowDecline: false
+    allowDecline: false, hasCertificate: false
   });
   const [courseForm, setCourseForm] = useState<Partial<Course>>(createEmptyCourseForm);
   const [preQuestionOptionsDraft, setPreQuestionOptionsDraft] = useState<Record<string, string>>({});
@@ -1890,7 +1891,8 @@ export default function AdminPortal({
       preRegistrationNotice: (courseForm.preRegistrationNotice || '').trim(),
       requireNoticeAck: Boolean(courseForm.requireNoticeAck),
       preQuestions: sanitizedPreQuestions,
-      allowDecline: Boolean(courseForm.allowDecline),
+      allowDecline: courseForm.allowDecline === true,
+      hasCertificate: courseForm.hasCertificate === true,
       createdAt: courseForm.createdAt || new Date().toISOString(),
       createdBy: courseForm.createdBy || userEmail,
       maxSeats: courseForm.maxSeats ? Number(courseForm.maxSeats) : undefined
@@ -1900,6 +1902,13 @@ export default function AdminPortal({
 
     try {
       await setDoc(doc(db, 'courses', courseId), cleanedCourseData);
+      setCourses((prev) => {
+        const exists = prev.some((c) => c.id === courseId);
+        const updated = exists
+          ? prev.map((c) => (c.id === courseId ? (cleanedCourseData as Course) : c))
+          : [cleanedCourseData as Course, ...prev];
+        return [...updated].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      });
       setCourseToast({
         type: 'success',
         message: editingCourseId ? 'อัปเดตหลักสูตรเรียบร้อยแล้ว' : 'สร้างหลักสูตรอบรมใหม่สำเร็จเรียบร้อย'
@@ -1941,7 +1950,8 @@ export default function AdminPortal({
       preRegistrationNotice: course.preRegistrationNotice || '',
       requireNoticeAck: Boolean(course.requireNoticeAck),
       preQuestions: clonedPreQuestions,
-      allowDecline: Boolean(course.allowDecline),
+      allowDecline: course?.allowDecline === true,
+      hasCertificate: course?.hasCertificate === true,
     });
     setEditingCourseId(course.id);
     setBrokenFormPoster(false);
@@ -1988,7 +1998,8 @@ export default function AdminPortal({
       preRegistrationNotice: course.preRegistrationNotice || '',
       requireNoticeAck: Boolean(course.requireNoticeAck),
       preQuestions: clonedPreQuestions,
-      allowDecline: Boolean(course.allowDecline),
+      allowDecline: course?.allowDecline === true,
+      hasCertificate: course?.hasCertificate === true,
       archived: false,
       registeredCount: 0,
       qrOpened: false,
@@ -2395,7 +2406,7 @@ export default function AdminPortal({
         return text
           .replace(/{learner_name}/g, name.trim())
           .replace(/{course_title}/g, selCourse.title)
-          .replace(/{course_date}/g, selCourse.date)
+          .replace(/{course_date}/g, formatThaiDateRange(selCourse.date, selCourse.endDate))
           .replace(/{course_time}/g, selCourse.time)
           .replace(/{course_location}/g, selCourse.location)
           .replace(/{course_description}/g, selCourse.description || '')
@@ -2541,11 +2552,11 @@ export default function AdminPortal({
             .replace(/{course_title}/g, selCourse?.title || '')
             .replace(/{course_id}/g, selectedCourseId || '')
             .replace(/{email}/g, '')
-            .replace(/{course_date}/g, selCourse?.date || '')
+            .replace(/{course_date}/g, selCourse ? formatThaiDateRange(selCourse.date, selCourse.endDate) : '')
             .replace(/{course_time}/g, selCourse?.time || '')
             .replace(/{course_location}/g, selCourse?.location || '')
             .replace(/{course_description}/g, selCourse?.description || '')
-            .replace(/{date_time}/g, selCourse ? `${selCourse.date} (${selCourse.time})` : '')
+            .replace(/{date_time}/g, selCourse ? `${formatThaiDateRange(selCourse.date, selCourse.endDate)} (${selCourse.time})` : '')
             .replace(/{location}/g, selCourse?.location || '')
             .replace(/{speaker}/g, selCourse?.speaker || '')
             .replace(/{register_link}/g, regLink)
@@ -2659,11 +2670,11 @@ export default function AdminPortal({
               .replace(/{course_title}/g, selCourse?.title || '')
               .replace(/{course_id}/g, selectedCourseId || '')
               .replace(/{email}/g, item.email || '')
-              .replace(/{course_date}/g, selCourse?.date || '')
+              .replace(/{course_date}/g, selCourse ? formatThaiDateRange(selCourse.date, selCourse.endDate) : '')
               .replace(/{course_time}/g, selCourse?.time || '')
               .replace(/{course_location}/g, selCourse?.location || '')
               .replace(/{course_description}/g, selCourse?.description || '')
-              .replace(/{date_time}/g, selCourse ? `${selCourse.date} (${selCourse.time})` : '')
+              .replace(/{date_time}/g, selCourse ? `${formatThaiDateRange(selCourse.date, selCourse.endDate)} (${selCourse.time})` : '')
               .replace(/{location}/g, selCourse?.location || '')
               .replace(/{speaker}/g, selCourse?.speaker || '')
               .replace(/{register_link}/g, regLink)
@@ -4407,7 +4418,7 @@ export default function AdminPortal({
                 <table style='width: 100%; border-collapse: collapse; font-size: 13px; color: #475569;'>
                   <tr><td style='padding: 6px 0; width: 110px;'><strong>อบรม:</strong></td><td><strong style='color: #ea580c; font-size: 14px; word-break: normal; overflow-wrap: break-word;'>${selectedCourse.title}</strong></td></tr>
                   <tr><td style='padding: 6px 0;'><strong>วิทยากร:</strong></td><td>${selectedCourse.speaker}</td></tr>
-                  <tr><td style='padding: 6px 0;'><strong>วันที่จัดงาน:</strong></td><td>${selectedCourse.date}</td></tr>
+                  <tr><td style='padding: 6px 0;'><strong>วันที่จัดงาน:</strong></td><td>${formatThaiDateRange(selectedCourse.date, selectedCourse.endDate)}</td></tr>
                   <tr><td style='padding: 6px 0;'><strong>เวลาอบรม:</strong></td><td>${selectedCourse.time} น.</td></tr>
                   <tr><td style='padding: 6px 0;'><strong>สถานที่:</strong></td><td>${selectedCourse.location}</td></tr>
                 </table>
@@ -4554,7 +4565,7 @@ export default function AdminPortal({
                   <table style='width: 100%; border-collapse: collapse; font-size: 13px; color: #475569;'>
                     <tr><td style='padding: 6px 0; width: 110px;'><strong>อบรม:</strong></td><td><strong style='color: #ea580c; font-size: 14px; word-break: normal; overflow-wrap: break-word;'>${selectedCourse.title}</strong></td></tr>
                     <tr><td style='padding: 6px 0;'><strong>วิทยากร:</strong></td><td>${selectedCourse.speaker}</td></tr>
-                    <tr><td style='padding: 6px 0;'><strong>วันที่จัดงาน:</strong></td><td>${selectedCourse.date}</td></tr>
+                    <tr><td style='padding: 6px 0;'><strong>วันที่จัดงาน:</strong></td><td>${formatThaiDateRange(selectedCourse.date, selectedCourse.endDate)}</td></tr>
                     <tr><td style='padding: 6px 0;'><strong>เวลาอบรม:</strong></td><td>${selectedCourse.time} น.</td></tr>
                     <tr><td style='padding: 6px 0;'><strong>สถานที่:</strong></td><td>${selectedCourse.location}</td></tr>
                   </table>
@@ -5208,7 +5219,7 @@ export default function AdminPortal({
                 <option value="all">🌐 ภาพรวมรวมสะสมทุกหลักสูตร (All Courses)</option>
                 {courses.filter(c => !c.archived || c.id === selectedDashboardCourseId || showArchivedInDropdown).map(c => (
                   <option key={c.id} value={c.id}>
-                    {c.archived ? '📁 [จัดเก็บแล้ว] ' : '📖 '}{c.title} ({c.date})
+                    {c.archived ? '📁 [จัดเก็บแล้ว] ' : '📖 '}{c.title} ({formatThaiDateRange(c.date, c.endDate)})
                   </option>
                 ))}
               </select>
@@ -5505,7 +5516,7 @@ export default function AdminPortal({
                         <tr key={c.id} className={`hover:bg-[#FAF8F5] transition-all ${isCurrentSelected ? 'bg-[#FFF9F5] font-medium' : ''}`}>
                           <td className="p-3.5 max-w-xs sm:max-w-md truncate">
                             <span className="font-extrabold text-[#2E1F47] block leading-tight">{c.title}</span>
-                            <span className="text-[10px] text-[#64748B] block mt-1">วิทยากร: {c.speaker} | วันจัด: {c.date}</span>
+                            <span className="text-[10px] text-[#64748B] block mt-1">วิทยากร: {c.speaker} | วันจัด: {formatThaiDateRange(c.date, c.endDate)}</span>
                           </td>
                           <td className="p-3.5 text-center font-bold text-[#2E1F47]">{total}{c.maxSeats ? ` / ${c.maxSeats}` : ''} ที่นั่ง</td>
                           <td className="p-3.5 text-center font-bold text-emerald-700">{presence} คน</td>
@@ -5645,7 +5656,7 @@ export default function AdminPortal({
                                 <div key={registration.id} className="py-2.5 flex justify-between items-center text-xs gap-4">
                                   <div>
                                     <p className="font-bold text-[#2E1F47] font-sans">{course.title}</p>
-                                    <p className="text-[#64748B] text-[11px] font-sans tabular-nums">วิทยากร: {course.speaker} • วันที่: {course.date}</p>
+                                    <p className="text-[#64748B] text-[11px] font-sans tabular-nums">วิทยากร: {course.speaker} • วันที่: {formatThaiDateRange(course.date, course.endDate)}</p>
                                     {isDeclined && registration.declineReason && (
                                       <p className="text-[11px] text-rose-700 mt-0.5 font-medium">
                                         เหตุผลที่ไม่สามารถเข้าร่วม: {registration.declineReason}
@@ -6080,6 +6091,28 @@ export default function AdminPortal({
                       <span>เปิดให้บุคลากรแจ้ง &quot;ไม่สามารถเข้าร่วมได้&quot; พร้อมระบุเหตุผล</span>
                       <span className="block text-[11px] font-medium text-[#64748B] mt-0.5">
                         เมื่อเปิดใช้งาน ผู้เข้าอบรมจะเห็นปุ่ม &quot;ไม่สามารถเข้าร่วมได้&quot; เพิ่มเติม และข้อมูลการแจ้งไม่เข้าร่วมจะไม่นับรวมในโควตาที่นั่งอบรม
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 font-sans col-span-1 md:col-span-2" id="section-has-certificate-config">
+                  <label className="text-xs font-bold text-[#4C3575] block">การออกวุฒิบัตร (Certificate Issuance)</label>
+                  <div className="flex items-start sm:items-center gap-3 bg-[#FAF8F5] border border-[#E9E4F5] px-3.5 py-2.5 rounded-xl">
+                    <input
+                      type="checkbox"
+                      id="course-has-certificate"
+                      checked={courseForm.hasCertificate === true}
+                      onChange={(e) => {
+                        const isChecked = e.target.checked;
+                        setCourseForm((prev) => ({ ...prev, hasCertificate: isChecked }));
+                      }}
+                      className="mt-0.5 sm:mt-0 rounded border-[#DDD6FE] text-[#7C3AED] focus:ring-[#7C3AED] h-4.5 w-4.5 cursor-pointer shrink-0"
+                    />
+                    <label htmlFor="course-has-certificate" className="text-xs text-[#2E1F47] font-bold cursor-pointer select-none leading-snug">
+                      <span>มีการออกวุฒิบัตรสำหรับหลักสูตรนี้</span>
+                      <span className="block text-[11px] font-medium text-[#64748B] mt-0.5">
+                        เมื่อเปิดใช้งาน ผู้ที่ลงทะเบียนเข้าร่วมอบรมจะเห็นปุ่ม &quot;พิมพ์วุฒิบัตร&quot; ในหน้าหลักสูตรและรายการลงทะเบียนของฉัน (หากปิดใช้งาน ปุ่มพิมพ์วุฒิบัตรจะถูกซ่อนไว้)
                       </span>
                     </label>
                   </div>
@@ -6773,7 +6806,7 @@ export default function AdminPortal({
                                   </span>
                                   <span className="text-[#4C3575] font-medium inline-flex items-center gap-1">
                                     <Calendar className="w-3.5 h-3.5 text-[#EA580C]" />
-                                    <span>{course.date || '-'}{course.endDate ? ` – ${course.endDate}` : ''}</span>
+                                    <span>{formatThaiDateRange(course.date, course.endDate)}</span>
                                   </span>
                                   <span className="text-[#DDD6FE]" aria-hidden="true">·</span>
                                   <span className="text-[#4C3575] font-medium inline-flex items-center gap-1">
@@ -6785,7 +6818,7 @@ export default function AdminPortal({
                                       <span className="text-[#DDD6FE]" aria-hidden="true">·</span>
                                       <span className="text-[#4C3575] font-medium inline-flex items-center gap-1 truncate max-w-[260px]" title={course.location}>
                                         <MapPin className="w-3.5 h-3.5 text-[#5B21B6] shrink-0" />
-                                        <span className="truncate">{course.location}</span>
+                                        <span className="truncate whitespace-pre">{course.location}</span>
                                       </span>
                                     </>
                                   )}
@@ -7172,7 +7205,7 @@ export default function AdminPortal({
                             <div className="flex flex-wrap items-center gap-2 tabular-nums">
                               <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#FFF4EC] text-[#9A3412] rounded-full border border-[#FED7AA] flex items-center gap-1">
                                 <Clock className="w-3 h-3" />
-                                <span>จัดเมื่อ: {course.date}{course.endDate ? ` – ${course.endDate}` : ''}</span>
+                                <span>จัดเมื่อ: {formatThaiDateRange(course.date, course.endDate)}</span>
                               </span>
                               <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#F5F3FF] text-[#5B21B6] rounded-full border border-[#DDD6FE] flex items-center gap-1">
                                 <Clock className="w-3 h-3" />
@@ -7232,6 +7265,16 @@ export default function AdminPortal({
                                   <span>แจ้งไม่เข้าร่วม: {declinedLength} คน</span>
                                 </span>
                               )}
+                              {course?.hasCertificate === true ? (
+                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-[#F5F3FF] text-[#6D28D9] rounded-full border border-[#DDD6FE] flex items-center gap-1">
+                                  <Award className="w-3 h-3 text-[#7C3AED]" />
+                                  <span>มีวุฒิบัตร</span>
+                                </span>
+                              ) : (
+                                <span className="text-[10px] px-2.5 py-0.5 font-bold bg-slate-50 text-slate-500 rounded-full border border-slate-200 flex items-center gap-1">
+                                  <span>ไม่มีวุฒิบัตร</span>
+                                </span>
+                              )}
                             </div>
                             
                             <h3 className="font-extrabold text-[#2E1F47] text-sm md:text-base mt-2" id={`card-title-${course.id}`}>{course.title}</h3>
@@ -7239,7 +7282,7 @@ export default function AdminPortal({
                               <p className="text-xs text-[#64748B] line-clamp-2 leading-relaxed">{course.description}</p>
                             )}
                             <p className="text-xs text-[#4C3575] font-medium">
-                              วิทยากรวิพากย์: 👨‍🏫 <strong className="text-[#2E1F47]">{course.speaker}</strong> • ห้องจัดงานหลัก: 📍 {course.location}
+                              วิทยากรวิพากย์: 👨‍🏫 <strong className="text-[#2E1F47]">{course.speaker}</strong> • ห้องจัดงานหลัก: 📍 <span className="whitespace-pre-wrap">{course.location}</span>
                               {course.meetingUrl && (
                                 <>
                                   {' • '}
@@ -7586,7 +7629,7 @@ export default function AdminPortal({
                                                 }
                                               }}
                                               onBlur={() => setRetroPreTouched(prev => ({ ...prev, [pq.id]: true }))}
-                                              placeholder="ระบุคำตอบ (อย่างน้อย 11 ตัวอักษร)..."
+                                              placeholder="ระบุคำตอบ (อย่างน้อย 10 ตัวอักษร)..."
                                               className={`w-full bg-white border p-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none min-h-[38px] ${borderCls}`}
                                             />
                                           )}
@@ -7601,7 +7644,7 @@ export default function AdminPortal({
                                                 }
                                               }}
                                               onBlur={() => setRetroPreTouched(prev => ({ ...prev, [pq.id]: true }))}
-                                              placeholder="ระบุคำตอบ (อย่างน้อย 11 ตัวอักษร)..."
+                                              placeholder="ระบุคำตอบ (อย่างน้อย 10 ตัวอักษร)..."
                                               className={`w-full bg-white border p-2 rounded-xl text-xs text-[#2E1F47] focus:outline-none ${borderCls}`}
                                             />
                                           )}
@@ -7627,7 +7670,7 @@ export default function AdminPortal({
                                               <span className={`text-[10px] tabular-nums shrink-0 ${
                                                 showError ? 'text-rose-600 font-bold' : showValid ? 'text-emerald-600 font-bold' : 'text-[#64748B]'
                                               }`}>
-                                                {normalizedLen} / ขั้นต่ำ 11 ตัวอักษร
+                                                {normalizedLen} / ขั้นต่ำ 10 ตัวอักษร
                                               </span>
                                             </div>
                                           )}
@@ -10487,7 +10530,7 @@ export default function AdminPortal({
                               หัวข้อ: {courses.find(c => c.id === campaignCourseId)?.title}
                             </p>
                             <p>วิทยากรบรรยาย: 👨‍🏫 <strong>{courses.find(c => c.id === campaignCourseId)?.speaker}</strong></p>
-                            <p>วันเวลาจัดสัมมนา: 📅 {courses.find(c => c.id === campaignCourseId)?.date} เวลา {courses.find(c => c.id === campaignCourseId)?.time} น.</p>
+                            <p>วันเวลาจัดสัมมนา: 📅 {formatThaiDateRange(courses.find(c => c.id === campaignCourseId)?.date, courses.find(c => c.id === campaignCourseId)?.endDate)} เวลา {courses.find(c => c.id === campaignCourseId)?.time} น.</p>
                             <p>ห้องจัดสัมมนา/โปรแกรม: 📍 {courses.find(c => c.id === campaignCourseId)?.location}</p>
                           </>
                         ) : (
@@ -12560,7 +12603,7 @@ export default function AdminPortal({
                                 }
                               }}
                               onBlur={() => setManualPreTouched(prev => ({ ...prev, [pq.id]: true }))}
-                              placeholder="ระบุคำตอบ (อย่างน้อย 11 ตัวอักษร)..."
+                              placeholder="ระบุคำตอบ (อย่างน้อย 10 ตัวอักษร)..."
                               className={`w-full bg-white border p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none min-h-[38px] ${borderCls}`}
                             />
                           )}
@@ -12575,7 +12618,7 @@ export default function AdminPortal({
                                 }
                               }}
                               onBlur={() => setManualPreTouched(prev => ({ ...prev, [pq.id]: true }))}
-                              placeholder="ระบุคำตอบ (อย่างน้อย 11 ตัวอักษร)..."
+                              placeholder="ระบุคำตอบ (อย่างน้อย 10 ตัวอักษร)..."
                               className={`w-full bg-white border p-2.5 rounded-xl text-xs text-[#2E1F47] focus:outline-none ${borderCls}`}
                             />
                           )}
@@ -12601,7 +12644,7 @@ export default function AdminPortal({
                               <span className={`text-[10px] tabular-nums shrink-0 ${
                                 showError ? 'text-rose-600 font-bold' : showValid ? 'text-emerald-600 font-bold' : 'text-[#64748B]'
                               }`}>
-                                {normalizedLen} / ขั้นต่ำ 11 ตัวอักษร
+                                {normalizedLen} / ขั้นต่ำ 10 ตัวอักษร
                               </span>
                             </div>
                           )}
@@ -12858,7 +12901,7 @@ export default function AdminPortal({
                               __html: formatMessageForHtml(
                                 modalEmailMessage
                                   .replace(/\{course_title\}/g, selCourse?.title || '')
-                                  .replace(/\{date_time\}/g, `${selCourse?.date || ''} เวลา ${selCourse?.time || ''} น.`)
+                                  .replace(/\{date_time\}/g, `${selCourse ? formatThaiDateRange(selCourse.date, selCourse.endDate) : ''} เวลา ${selCourse?.time || ''} น.`)
                                   .replace(/\{location\}/g, selCourse?.location || '')
                                   .replace(/\{speaker\}/g, selCourse?.speaker || '')
                                   .replace(/\{name\}/g, finalRecipients[0]?.name || 'ผู้เข้าอบรม')
@@ -13103,7 +13146,7 @@ export default function AdminPortal({
                               __html: formatMessageForHtml(
                                 modalEmailMessage
                                   .replace(/\{course_title\}/g, selCourse?.title || '')
-                                  .replace(/\{date_time\}/g, `${selCourse?.date || ''} เวลา ${selCourse?.time || ''} น.`)
+                                  .replace(/\{date_time\}/g, `${selCourse ? formatThaiDateRange(selCourse.date, selCourse.endDate) : ''} เวลา ${selCourse?.time || ''} น.`)
                                   .replace(/\{location\}/g, selCourse?.location || '')
                                   .replace(/\{speaker\}/g, selCourse?.speaker || '')
                                   .replace(/\{name\}/g, finalRecipients[0]?.name || 'ผู้เข้าอบรม')
@@ -14462,7 +14505,7 @@ export default function AdminPortal({
                                   หัวข้อ: {selCourse.title}
                                 </p>
                                 <p>วิทยากร: 👨‍🏫 <strong>{selCourse.speaker}</strong></p>
-                                <p className="tabular-nums">วันเวลา: 📅 {selCourse.date} เวลา {selCourse.time} น.</p>
+                                <p className="tabular-nums">วันเวลา: 📅 {formatThaiDateRange(selCourse.date, selCourse.endDate)} เวลา {selCourse.time} น.</p>
                                 <p>สถานที่: 📍 {selCourse.location}</p>
                               </>
                             ) : (

@@ -77,7 +77,8 @@ service cloud.firestore {
               (!('preRegistrationNotice' in c) || c.preRegistrationNotice == null || (c.preRegistrationNotice is string && c.preRegistrationNotice.size() <= 5000)) &&
               (!('requireNoticeAck' in c) || c.requireNoticeAck == null || c.requireNoticeAck is bool) &&
               (!('preQuestions' in c) || c.preQuestions == null || (c.preQuestions is list && c.preQuestions.size() <= 50)) &&
-              (!('allowDecline' in c) || c.allowDecline == null || c.allowDecline is bool);
+              (!('allowDecline' in c) || c.allowDecline == null || c.allowDecline is bool) &&
+              (!('hasCertificate' in c) || c.hasCertificate == null || c.hasCertificate is bool);
     }
 
     function isValidRegistration(r) {
